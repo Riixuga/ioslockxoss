@@ -41,6 +41,26 @@ class MainActivity : Activity() {
         builtLang = lang
         setContentView(buildUi())
         setupWindow(this, pal)
+        // tab pembuka + catatan pembaruan (hanya saat aplikasi benar-benar baru dibuka, bukan saat recreate)
+        if (savedInstanceState == null) window.decorView.post { showStartupSheets() }
+    }
+
+    private fun showStartupSheets() {
+        if (isFinishing || isDestroyed) return
+        val needNotice = !AppPrefs.noticeSeen(this)
+        val needNotes = AppPrefs.whatsNewSeen(this) != AppInfo.VERSION
+        if (needNotice) {
+            AppPrefs.setNoticeSeen(this, true)
+            showFreeNotice(this, pal, lang) { if (needNotes) showNotes() }
+        } else if (needNotes) {
+            showNotes()
+        }
+    }
+
+    private fun showNotes() {
+        if (isFinishing || isDestroyed) return
+        AppPrefs.setWhatsNewSeen(this, AppInfo.VERSION)
+        showWhatsNew(this, pal, lang)
     }
 
     override fun onResume() {
