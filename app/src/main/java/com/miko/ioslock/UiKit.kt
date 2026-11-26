@@ -152,6 +152,7 @@ class IconView(ctx: Context, private val kind: Int, private var tint: Int) : Vie
         const val CHECK = 11
         const val BACK = 12
         const val TAG = 13
+        const val WARN = 14
     }
 
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -218,6 +219,7 @@ class IconView(ctx: Context, private val kind: Int, private var tint: Int) : Vie
                 c.drawPath(path, stroke)
             }
             TAG -> drawTag(c, s)
+            WARN -> drawWarn(c, s)
         }
         c.restore()
     }
@@ -335,6 +337,17 @@ class IconView(ctx: Context, private val kind: Int, private var tint: Int) : Vie
         c.drawCircle(s * 0.5f, s * 0.34f, s * 0.14f, stroke)
         box.set(s * 0.22f, s * 0.58f, s * 0.78f, s * 1.14f)
         c.drawArc(box, 180f, 180f, false, stroke)
+    }
+
+    private fun drawWarn(c: Canvas, s: Float) {
+        path.reset()
+        path.moveTo(s * 0.5f, s * 0.16f)
+        path.lineTo(s * 0.88f, s * 0.80f)
+        path.lineTo(s * 0.12f, s * 0.80f)
+        path.close()
+        c.drawPath(path, stroke)
+        c.drawLine(s * 0.5f, s * 0.38f, s * 0.5f, s * 0.58f, stroke)
+        c.drawCircle(s * 0.5f, s * 0.69f, s * 0.04f, fill)
     }
 
     private fun drawTag(c: Canvas, s: Float) {
@@ -1154,5 +1167,94 @@ fun showBugReport(act: Activity, pal: Pal, lang: String) {
         }
     }.start()
 
+    s.show()
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// pemberitahuan pembuka dan catatan pembaruan
+// ---------------------------------------------------------------------------------------------
+
+private fun bulletRow(act: Activity, pal: Pal, text: String): LinearLayout {
+    val r = LinearLayout(act)
+    r.orientation = LinearLayout.HORIZONTAL
+    val ic = FrameLayout(act)
+    val ibg = GradientDrawable()
+    ibg.shape = GradientDrawable.OVAL
+    ibg.setColor(pal.chip)
+    ic.background = ibg
+    ic.addView(IconView(act, IconView.CHECK, Brand.cyan), FrameLayout.LayoutParams(act.dp(13), act.dp(13), Gravity.CENTER))
+    r.addView(ic, lpv(act.dp(22), act.dp(22)).m(0, act.dp(1), act.dp(10), 0))
+    val t = tv(act, text, 14f, pal.text)
+    t.setLineSpacing(0f, 1.1f)
+    r.addView(t, lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+    return r
+}
+
+/** Tab pembuka (sekali): aplikasi ini gratis + kontak Telegram. onClosed dipanggil saat tab ditutup. */
+fun showFreeNotice(act: Activity, pal: Pal, lang: String, onClosed: () -> Unit) {
+    val s = Sheet(act, pal, lang)
+    val c = s.content
+    val head = LinearLayout(act)
+    head.orientation = LinearLayout.HORIZONTAL
+    head.gravity = Gravity.CENTER_VERTICAL
+    head.addView(badgeView(act, IconView.WARN, 40), lpv(act.dp(40), act.dp(40)).m(0, 0, act.dp(12), 0))
+    head.addView(tv(act, Strings.get(lang, "notice_title"), 20f, pal.text, true))
+    c.addView(head, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+    val free = tv(act, Strings.get(lang, "notice_free"), 16f, pal.text, true)
+    free.setLineSpacing(0f, 1.15f)
+    c.addView(free, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(act.dp(2), act.dp(18), 0, 0))
+    val contact = tv(act, Strings.get(lang, "notice_contact"), 14f, pal.sub)
+    contact.setLineSpacing(0f, 1.12f)
+    c.addView(contact, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(act.dp(2), act.dp(14), 0, act.dp(12)))
+
+    val tg = gradientButton(act, "@mkbtgr", IconView.TELEGRAM)
+    tg.setOnClickListener { openUrl(act, lang, AppInfo.REPORT_URL) }
+    c.addView(tg, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        gravity = Gravity.START
+        marginStart = act.dp(2)
+    })
+
+    val close = textButton(act, pal, Strings.get(lang, "close"))
+    close.setOnClickListener { s.dialog.dismiss() }
+    c.addView(close, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        gravity = Gravity.END
+        topMargin = act.dp(14)
+    })
+    s.dialog.setOnDismissListener { onClosed() }
+    s.show()
+}
+
+/** Catatan pembaruan versi ini (bug fix dan tambahan). */
+fun showWhatsNew(act: Activity, pal: Pal, lang: String) {
+    val s = Sheet(act, pal, lang)
+    val c = s.content
+    val head = LinearLayout(act)
+    head.orientation = LinearLayout.HORIZONTAL
+    head.gravity = Gravity.CENTER_VERTICAL
+    head.addView(badgeView(act, IconView.TAG, 40), lpv(act.dp(40), act.dp(40)).m(0, 0, act.dp(12), 0))
+    head.addView(tv(act, Strings.get(lang, "wn_title") + " " + AppInfo.VERSION, 20f, pal.text, true))
+    c.addView(head, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+    fun section(key: String, items: List<String>) {
+        c.addView(tv(act, Strings.get(lang, key), 14.5f, pal.accent, true), lpv(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).m(act.dp(2), act.dp(18), 0, act.dp(6)))
+        for (k in items) {
+            c.addView(bulletRow(act, pal, Strings.get(lang, k)), lpv(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).m(0, act.dp(5), 0, act.dp(5)))
+        }
+    }
+    section("wn_fixes", listOf("wn_fix1", "wn_fix2", "wn_fix3"))
+    section("wn_new", listOf("wn_new1", "wn_new2", "wn_new3"))
+
+    val close = gradientButton(act, Strings.get(lang, "close"))
+    close.setOnClickListener { s.dialog.dismiss() }
+    c.addView(close, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        gravity = Gravity.END
+        topMargin = act.dp(18)
+    })
     s.show()
 }
