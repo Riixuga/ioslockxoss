@@ -6,7 +6,7 @@ import java.util.Locale
 
 /** Informasi aplikasi (dipakai di halaman About dan laporan bug). */
 object AppInfo {
-    const val VERSION = "1.0"
+    const val VERSION = "1.1"
     const val AUTHOR = "Miko Batagor"
     const val CHANNEL_NAME = "Batagor stuff"
     const val CHANNEL_URL = "https://t.me/jstzrvxstuff"
@@ -29,6 +29,12 @@ object AppPrefs {
 
     fun pillFrac(c: Context): Float = sp(c).getFloat("pill_frac", PILL_DEFAULT).coerceIn(PILL_MIN, PILL_MAX)
     fun setPillFrac(c: Context, v: Float) { sp(c).edit().putFloat("pill_frac", v).apply() }
+
+    // pemberitahuan pembuka (muncul sekali) dan catatan pembaruan (muncul sekali per versi)
+    fun noticeSeen(c: Context): Boolean = sp(c).getBoolean("notice_seen", false)
+    fun setNoticeSeen(c: Context, v: Boolean) { sp(c).edit().putBoolean("notice_seen", v).apply() }
+    fun whatsNewSeen(c: Context): String = sp(c).getString("whatsnew_seen", "") ?: ""
+    fun setWhatsNewSeen(c: Context, v: String) { sp(c).edit().putString("whatsnew_seen", v).apply() }
 
     fun lang(c: Context): String = sp(c).getString("lang", null) ?: Strings.systemDefault()
     fun setLang(c: Context, v: String) { sp(c).edit().putString("lang", v).apply() }
@@ -178,6 +184,51 @@ object Strings {
             "Choose @mkbtgr in Telegram",
             "Pilih @mkbtgr di Telegram",
             "اختر @mkbtgr في تيليجرام"
+        ),
+        "close" to arrayOf("Close", "Tutup", "إغلاق"),
+        "notice_title" to arrayOf("Notice", "Pemberitahuan", "تنبيه"),
+        "notice_free" to arrayOf(
+            "This app is free. If you paid for this app, you've just been scammed.",
+            "Aplikasi ini gratis. Jika anda membayar untuk aplikasi ini, berarti anda baru saja ditipu.",
+            "هذا التطبيق مجاني. إذا دفعت مقابله فأنت تعرّضت للاحتيال للتو."
+        ),
+        "notice_contact" to arrayOf(
+            "Contact here if you paid for this app, to report it:",
+            "Hubungi di sini jika anda membayar untuk aplikasi ini, untuk melapor:",
+            "تواصل هنا إذا دفعت مقابل هذا التطبيق للإبلاغ:"
+        ),
+        "wn_title" to arrayOf("What's new in", "Yang baru di", "الجديد في"),
+        "wn_fixes" to arrayOf("Bug fixes", "Perbaikan bug", "إصلاح الأخطاء"),
+        "wn_new" to arrayOf("New", "Tambahan", "الجديد"),
+        "wn_fix1" to arrayOf(
+            "Added protection against System UI crash loops after changing the lock screen wallpaper. Risky effects switch off automatically if System UI keeps crashing.",
+            "Ditambahkan pengaman agar System UI tidak crash berulang (loop) setelah mengganti wallpaper layar kunci. Efek berisiko mati otomatis jika System UI terus crash.",
+            "تمت إضافة حماية من تعطّل واجهة النظام المتكرر بعد تغيير خلفية شاشة القفل. تُعطَّل التأثيرات الخطرة تلقائيًا إذا استمر التعطّل."
+        ),
+        "wn_fix2" to arrayOf(
+            "Fixed notifications sometimes shifting to the left on the home screen.",
+            "Memperbaiki notifikasi yang kadang bergeser ke kiri di home screen.",
+            "إصلاح انزياح الإشعارات أحيانًا إلى اليسار في الشاشة الرئيسية."
+        ),
+        "wn_fix3" to arrayOf(
+            "Fixed the album art in the music pill not updating when the song changes.",
+            "Memperbaiki foto album di pil musik yang tidak berubah saat lagu berganti.",
+            "إصلاح عدم تحديث صورة الألبوم في كبسولة الموسيقى عند تغيّر الأغنية."
+        ),
+        "wn_new1" to arrayOf(
+            "Long song titles in the music pill now pause, then scroll so you can read all of it.",
+            "Judul lagu yang panjang di pil musik sekarang bertahan sebentar lalu bergeser agar terbaca semua.",
+            "عناوين الأغاني الطويلة في كبسولة الموسيقى تتوقف قليلًا ثم تتحرك لتقرأها كاملة."
+        ),
+        "wn_new2" to arrayOf(
+            "Crash details are now saved and included in bug reports, so problems can be fixed faster.",
+            "Detail crash sekarang disimpan dan ikut terkirim di laporan bug supaya masalah lebih cepat diperbaiki.",
+            "تُحفظ تفاصيل التعطّل الآن وتُرفق مع تقارير الأخطاء لتسريع الإصلاح."
+        ),
+        "wn_new3" to arrayOf(
+            "A notice and these patch notes appear when the app is opened for the first time.",
+            "Pemberitahuan dan catatan pembaruan ini muncul saat aplikasi dibuka pertama kali.",
+            "يظهر تنبيه وملاحظات التحديث هذه عند فتح التطبيق لأول مرة."
         ),
         "problem_required" to arrayOf(
             "Please describe the problem first",
