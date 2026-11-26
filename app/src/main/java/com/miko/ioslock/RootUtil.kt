@@ -130,6 +130,12 @@ object RootUtil {
                 echo ""
                 echo "[crash buffer]"
                 logcat -d -b crash -v threadtime | tail -n 120
+                echo ""
+                echo "[module crash guard]"
+                cat /data/data/com.android.systemui/files/ioslock_guard.txt 2>/dev/null
+                echo ""
+                echo "[module crash log]"
+                tail -c 12000 /data/data/com.android.systemui/files/ioslock_crash.txt 2>/dev/null
             """.trimIndent()
             val r = exec(script, 30_000L)
             val ok = r.code != -1 && r.out.contains("[props]")
