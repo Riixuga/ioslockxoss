@@ -10,6 +10,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -22,6 +23,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
@@ -51,7 +53,11 @@ import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage
+import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
 import java.lang.ref.WeakReference
+import java.util.Date
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
@@ -78,7 +84,7 @@ object Config {
     }
 
     // Menyala otomatis; matikan dengan: setprop debug.ioslock.gesture 0
-    val gesture: Boolean get() = prop("debug.ioslock.gesture") != "0"
+    val gesture: Boolean get() = !Guard.safe && prop("debug.ioslock.gesture") != "0"
     // jam wallpaper dikunci tinggi saat diam, kecil di keadaan 3
     val gearForce: Boolean get() = prop("debug.ioslock.gearforce") != "0"
     val gearAt: Float get() = prop("debug.ioslock.gearat").toFloatOrNull() ?: 0.3f
@@ -150,6 +156,15 @@ object Config {
     // (0 = potong datar). Wallpaper digelapkan sebesar dimAlpha (0..1) saat masuk keadaan 3 (0 = mati).
     val topFadeDp: Float get() = prop("debug.ioslock.topfade").toFloatOrNull() ?: 44f
     val dimAlpha: Float get() = prop("debug.ioslock.dim").toFloatOrNull() ?: 0.28f
+    // dim wallpaper keadaan 3 (matikan: setprop debug.ioslock.dimon 0)
+    val dimOn: Boolean get() = !Guard.noDim && prop("debug.ioslock.dimon") != "0"
+    // blur notifikasi XOS (DepthUtil) untuk pil (matikan: setprop debug.ioslock.xosblur 0, pil pakai blur platform)
+    val xosBlur: Boolean get() = !Guard.noXosBlur && prop("debug.ioslock.xosblur") != "0"
+    // pengaman crash System UI (matikan: setprop debug.ioslock.noguard 1)
+    val guardOff: Boolean get() = prop("debug.ioslock.noguard") == "1"
+    // judul lagu di pil yang tidak muat: tahan di awal, geser dengan kecepatan sekian dp/detik, tahan di akhir
+    val marqueeHoldMs: Long get() = prop("debug.ioslock.marqueehold").toLongOrNull() ?: 1500L
+    val marqueeDpSec: Float get() = prop("debug.ioslock.marqueespeed").toFloatOrNull() ?: 34f
     // swipe naik keadaan 2 -> 3: kartu keluar dari tumpukan satu per satu (kartu depan lebih dulu).
     // 0 = semua kartu renggang bersamaan, makin besar makin bergantian (maksimum 0.8)
     val stagger: Float get() = prop("debug.ioslock.stagger").toFloatOrNull() ?: 0.3f
@@ -212,11 +227,124 @@ object Config {
 
     // tombol "Reset UI" di menu power. Default MATI; dinyalakan dari aplikasi IOSLock
     // (atau manual: setprop debug.ioslock.powerbtn 1)
-    val powerBtn: Boolean get() = prop("debug.ioslock.powerbtn") == "1"
+    val powerBtn: Boolean get() = !Guard.safe && prop("debug.ioslock.powerbtn") == "1"
     // 1 = catat semua teks di tiap window baru (untuk mencari tahu menu power ada di mana)
     val pwrDump: Boolean get() = prop("debug.ioslock.pwrdump") == "1"
     // kalau jalur root tidak mematikan System UI dalam sekian ms, System UI mematikan dirinya sendiri (0 = tanpa cadangan)
     val restartFallbackMs: Long get() = prop("debug.ioslock.restartfallback").toLongOrNull() ?: 2000L
+}
+
+/**
+ * Pengaman crash System UI.
+ * - Mencatat setiap crash System UI (stack trace) ke files/ioslock_crash.txt (ikut terbaca di laporan bug lewat root).
+ * - Crash yang mencurigakan (jejaknya menyebut modul, atau terjadi <20 detik setelah modul menata lockscreen)
+ *   dihitung. Setelah 1 crash: efek berisiko (dim dan blur XOS pil) dimatikan 24 jam. Setelah 2 crash dalam
+ *   15 menit: seluruh modul diam 15 menit, supaya crash loop terputus.
+ * Matikan pengaman: setprop debug.ioslock.noguard 1
+ */
+object Guard {
+    @Volatile var safe = false
+    @Volatile var noDim = false
+    @Volatile var noXosBlur = false
+    @Volatile private var lastEngaged = 0L
+    @Volatile private var ready = false
+    @Volatile private var handlerSet = false
+    private var dir: File? = null
+
+    fun engaged() { lastEngaged = SystemClock.uptimeMillis() }
+
+    fun init(ctx: Context) {
+        if (ready) return
+        ready = true
+        try {
+            dir = ctx.filesDir
+            evaluate()
+            installHandler()
+        } catch (t: Throwable) { }
+    }
+
+    private fun stateFile(): File? = dir?.let { File(it, "ioslock_guard.txt") }
+
+    private fun readState(): MutableMap<String, String> {
+        val m = HashMap<String, String>()
+        try {
+            val f = stateFile()
+            if (f != null && f.isFile) {
+                for (line in f.readLines()) {
+                    val i = line.indexOf('=')
+                    if (i > 0) m[line.substring(0, i)] = line.substring(i + 1)
+                }
+            }
+        } catch (t: Throwable) { }
+        return m
+    }
+
+    private fun writeState(m: Map<String, String>) {
+        try {
+            val f = stateFile() ?: return
+            f.writeText(m.entries.joinToString("\n") { it.key + "=" + it.value } + "\n")
+        } catch (t: Throwable) { }
+    }
+
+    private fun evaluate() {
+        if (Config.guardOff) {
+            safe = false; noDim = false; noXosBlur = false
+            return
+        }
+        val st = readState()
+        val now = System.currentTimeMillis()
+        val crashes = (st["crashes"] ?: "").split(',').mapNotNull { it.toLongOrNull() }
+            .filter { it <= now && now - it < 15L * 60_000L }
+        safe = (st["safe_until"]?.toLongOrNull() ?: 0L) > now
+        noDim = (st["no_dim_until"]?.toLongOrNull() ?: 0L) > now
+        noXosBlur = (st["no_blur_until"]?.toLongOrNull() ?: 0L) > now
+        var changed = false
+        if (crashes.isNotEmpty() && (!noDim || !noXosBlur)) {
+            st["no_dim_until"] = (now + 24L * 3600_000L).toString()
+            st["no_blur_until"] = (now + 24L * 3600_000L).toString()
+            noDim = true
+            noXosBlur = true
+            changed = true
+        }
+        if (crashes.size >= 2 && !safe) {
+            st["safe_until"] = (now + 15L * 60_000L).toString()
+            safe = true
+            changed = true
+        }
+        if (changed) writeState(st)
+        XposedBridge.log("[IOSLock] guard: crashes=${crashes.size} safe=$safe noDim=$noDim noXosBlur=$noXosBlur")
+    }
+
+    private fun installHandler() {
+        if (handlerSet) return
+        handlerSet = true
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { th, ex ->
+            try { onCrash(ex, th) } catch (_: Throwable) { }
+            if (prev != null) prev.uncaughtException(th, ex)
+        }
+    }
+
+    private fun onCrash(e: Throwable, th: Thread?) {
+        val d = dir ?: return
+        val sw = StringWriter()
+        e.printStackTrace(PrintWriter(sw))
+        val trace = sw.toString()
+        val now = System.currentTimeMillis()
+        val engagedRecently = lastEngaged != 0L && SystemClock.uptimeMillis() - lastEngaged < 20_000L
+        val suspect = trace.contains("com.miko.ioslock") || trace.contains("DepthUtil") || engagedRecently
+        val entry = "[" + Date(now) + "] thread=" + th?.name + " suspect=" + suspect + "\n" + trace + "\n"
+        val f = File(d, "ioslock_crash.txt")
+        val old = if (f.isFile) f.readText() else ""
+        f.writeText((old + entry).takeLast(60_000))
+        if (suspect && !Config.guardOff) {
+            val st = readState()
+            val list = (st["crashes"] ?: "").split(',').mapNotNull { it.toLongOrNull() }.toMutableList()
+            list.add(now)
+            st["crashes"] = list.takeLast(10).joinToString(",")
+            writeState(st)
+        }
+    }
 }
 
 class MainHook : IXposedHookLoadPackage {
@@ -322,6 +450,7 @@ class MainHook : IXposedHookLoadPackage {
     private var pill: PillView? = null
     private var pillBlur: Drawable? = null
     private var pillBlurTries = 0
+    private var pillCreatedAt = 0L
     private var pillLastBlur = -1
     private var pillLastTint = -1
     private var pillLastRad = -1f
@@ -355,7 +484,10 @@ class MainHook : IXposedHookLoadPackage {
     private var mediaAvailable = false
     private var mediaTitle = ""
     private var mediaText = ""
-    private var mediaArt: Drawable? = null
+    private var mediaArtBmp: Bitmap? = null
+    private var mediaArtKey = ""
+    private var mediaArtFailAt = 0L
+    private var dimBroken = false
 
     // saat mini media ditekan / di-swipe naik: hanya kartu media yang dibuka
     private var soloMedia = false
@@ -425,7 +557,7 @@ class MainHook : IXposedHookLoadPackage {
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
         val cl = lpparam.classLoader
-        log("v0.47 loaded into SystemUI")
+        log("v0.48 loaded into SystemUI")
 
         val clockHelper = "com.transsion.keyguard.clock.KeyguardClockHelper"
         val clockInteractor = "com.transsion.keyguard.clock.domain.interactor.KeyguardClockInteractor"
@@ -484,6 +616,12 @@ class MainHook : IXposedHookLoadPackage {
         hook(cl, bouncer, "onFullyHidden", after = { bouncerHook = false; applyState() })
 
         hook(cl, panel, "positionClockAndNotifications", after = { applyState() })
+
+        // Pengaman crash System UI (lihat object Guard): dipasang sedini mungkin
+        hook(cl, "android.app.Application", "onCreate", after = { p ->
+            val app = p.thisObject as? Context
+            if (app != null && app.packageName == "com.android.systemui") Guard.init(app)
+        })
 
         // Listener pre-draw kita harus jalan PALING AKHIR. Tiap ada listener baru di ViewTreeObserver stack
         // (mis. mChildrenUpdater milik sistem saat count notifikasi berubah), daftarkan ulang listener kita
@@ -1292,6 +1430,7 @@ class MainHook : IXposedHookLoadPackage {
         try {
             val sv = stackRef?.get()
             val ctx = sv?.context
+            if (ctx != null) Guard.init(ctx)
             val locked = ctx != null && isLocked(ctx)
             val onKeyguard = locked && onKeyguardState()
             if (!Config.gesture || !onKeyguard) {
@@ -1301,6 +1440,7 @@ class MainHook : IXposedHookLoadPackage {
                 return
             }
             applied = true
+            Guard.engaged()
             if (ctx != null) {
                 ensureReceiver(ctx)
                 ensureGear(ctx)
@@ -1837,7 +1977,7 @@ class MainHook : IXposedHookLoadPackage {
 
             // geser horizontal: pusat kartu menuju pusat pil di awal animasi buka, lalu kembali ke posisi aslinya
             val cardCX = loc[0] + card.left + card.width / 2f
-            val wx = if (toPill) (1f - ea) * (pillCX - cardCX) else 0f
+            val wx = if (toPill) ((1f - ea) * (pillCX - cardCX)).coerceIn(-dm.widthPixels * 0.45f, dm.widthPixels * 0.45f) else 0f
             val st = rowState[card]
             val prevWx = if (st != null && st.size > 4) st[4] else 0f
             var appliedWx = prevWx
@@ -1904,6 +2044,7 @@ class MainHook : IXposedHookLoadPackage {
 
     private fun ensureLabels(root: ViewGroup) {
         if (labelCenter?.parent === root && labelCount?.parent === root && pill?.parent === root) return
+        if (!root.isAttachedToWindow) return
         (labelCenter?.parent as? ViewGroup)?.removeView(labelCenter)
         (labelCount?.parent as? ViewGroup)?.removeView(labelCount)
         (pill?.parent as? ViewGroup)?.removeView(pill)
@@ -1911,6 +2052,7 @@ class MainHook : IXposedHookLoadPackage {
 
         // pil dipasang lebih dulu dari kedua teks, jadi teks selalu tergambar di atas pil
         val pv = PillView(ctx)
+        pillCreatedAt = SystemClock.uptimeMillis()
         pv.visibility = View.INVISIBLE
         root.addView(pv, ViewGroup.LayoutParams(2, 2))
         pill = pv
@@ -2111,39 +2253,100 @@ class MainHook : IXposedHookLoadPackage {
         return out
     }
 
-    private fun largestImage(root: View, depth: Int): ImageView? {
-        if (depth < 0) return null
+    // Pilih ImageView yang paling mirip foto album: hampir persegi, bukan ikon kecil, bukan latar yang hampir
+    // seukuran kartu, dan id-nya tidak berbau background/blur/ikon aplikasi. (Dulu dipilih "gambar terbesar",
+    // yang bisa jatuh ke gambar latar kartu sehingga foto di pil tidak pernah berubah.)
+    private fun bestArtView(row: View): ImageView? {
+        val d = row.resources.displayMetrics.density
+        val cardArea = max(1, row.width).toFloat() * max(1, row.height).toFloat()
         var best: ImageView? = null
-        var bestArea = 0
-        if (root is ImageView && root.visibility == View.VISIBLE && root.drawable != null) {
-            val area = root.width * root.height
-            if (area > bestArea) {
-                best = root
-                bestArea = area
-            }
-        }
-        if (root is ViewGroup) {
-            for (i in 0 until root.childCount) {
-                val c = largestImage(root.getChildAt(i), depth - 1) ?: continue
-                val area = c.width * c.height
-                if (area > bestArea) {
-                    best = c
-                    bestArea = area
+        var bestScore = -1e9f
+        fun walk(v: View, depth: Int) {
+            if (depth > 9) return
+            if (v is ImageView && v.visibility == View.VISIBLE && v.drawable != null && v.width > 0 && v.height > 0) {
+                val w = v.width.toFloat()
+                val h = v.height.toFloat()
+                val area = w * h
+                val id = idName(v).lowercase()
+                var sc = 0f
+                sc += if (w / h in 0.75f..1.35f) 40f else -60f
+                if (area < (34f * d) * (34f * d)) sc -= 80f
+                if (area > cardArea * 0.55f) sc -= 80f
+                sc += min(area / (d * d), 30000f) / 600f
+                if (id.contains("album") || id.contains("cover") || id.contains("artwork") || id.contains("art")) sc += 60f
+                if (id.contains("bg") || id.contains("background") || id.contains("blur") || id.contains("backdrop") ||
+                    id.contains("scrim") || id.contains("gradient") || id.contains("icon") || id.contains("badge")
+                ) sc -= 70f
+                if (sc > bestScore) {
+                    bestScore = sc
+                    best = v
                 }
             }
+            if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i), depth + 1)
         }
+        walk(row, 0)
         return best
     }
 
-    private fun artOf(row: View): Drawable? {
-        // album art di kartu media biasanya gambar terbesar
-        largestImage(row, 9)?.drawable?.let { return it }
-        val n = sbnOf(row)
-        val icon = n?.notification?.largeIcon ?: n?.notification?.smallIcon
-        if (icon != null) {
-            try { return XposedHelpers.callMethod(icon, "loadDrawable", row.context) as? Drawable } catch (_: Throwable) { }
+    // Foto album untuk pil. Sumber utama: largeIcon notifikasi (berubah tiap lagu), cadangan: ImageView foto album
+    // di kartu. Hasilnya disalin jadi Bitmap kecil milik kita (tanpa mengubah bounds drawable milik kartu, dan
+    // aman dari bitmap hardware / bitmap yang di-recycle sistem). Diambil ulang tiap judul / sumber gambar berubah.
+    private fun refreshArt(row: View, now: Long) {
+        val sbn = sbnOf(row)
+        val li = try { sbn?.notification?.getLargeIcon() } catch (_: Throwable) { null }
+        var iv: ImageView? = null
+        val key: String
+        if (li != null) {
+            key = "L" + System.identityHashCode(li) + "|" + mediaTitle
+        } else {
+            iv = bestArtView(row)
+            val dr = iv?.drawable
+            val gen = try { (dr as? BitmapDrawable)?.bitmap?.generationId ?: 0 } catch (_: Throwable) { 0 }
+            key = "V" + System.identityHashCode(dr) + "|" + gen + "|" + mediaTitle
         }
-        return null
+        if (key == mediaArtKey) return
+        if (now - mediaArtFailAt < 1500L) return
+        val dr: Drawable? = if (li != null) {
+            try { li.loadDrawable(row.context) } catch (_: Throwable) { null }
+        } else iv?.drawable
+        val bmp = snapshotArt(dr)
+        if (bmp != null) {
+            mediaArtBmp = bmp
+            mediaArtKey = key
+        } else {
+            mediaArtFailAt = now
+        }
+    }
+
+    private fun snapshotArt(d: Drawable?): Bitmap? {
+        if (d == null) return null
+        return try {
+            val size = 128
+            val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val c = Canvas(out)
+            val src = (d as? BitmapDrawable)?.bitmap
+            if (src != null) {
+                if (src.isRecycled) return null
+                val soft = if (src.config == Bitmap.Config.HARDWARE) src.copy(Bitmap.Config.ARGB_8888, false) else src
+                if (soft == null) return null
+                val sq = min(soft.width, soft.height)
+                val l = (soft.width - sq) / 2
+                val t = (soft.height - sq) / 2
+                c.drawBitmap(soft, Rect(l, t, l + sq, t + sq), Rect(0, 0, size, size), Paint(Paint.FILTER_BITMAP_FLAG))
+            } else {
+                val copy = d.constantState?.newDrawable()?.mutate() ?: return null
+                val iw = if (copy.intrinsicWidth > 0) copy.intrinsicWidth else size
+                val ih = if (copy.intrinsicHeight > 0) copy.intrinsicHeight else size
+                val sc = max(size / iw.toFloat(), size / ih.toFloat())
+                c.translate((size - iw * sc) / 2f, (size - ih * sc) / 2f)
+                c.scale(sc, sc)
+                copy.setBounds(0, 0, iw, ih)
+                copy.draw(c)
+            }
+            out
+        } catch (t: Throwable) {
+            null
+        }
     }
 
     // Cari kartu media. Pencarian memakai alive() (bukan isLaidOut) supaya kartu media tetap ketemu walaupun
@@ -2183,19 +2386,21 @@ class MainHook : IXposedHookLoadPackage {
             mediaRowRef = null
             mediaTitle = ""
             mediaText = ""
-            mediaArt = null
+            mediaArtBmp = null
+            mediaArtKey = ""
             return null
         }
         if (row !== old) {
             log("pil: baris media -> ${sbnOf(row)?.packageName}")
             mediaTitle = ""
             mediaText = ""
-            mediaArt = null
+            mediaArtBmp = null
+            mediaArtKey = ""
         }
         val meta = metaOf(row)
         if (meta[0].isNotBlank()) mediaTitle = meta[0]
         if (meta[1].isNotBlank()) mediaText = meta[1] else if (meta[2].isNotBlank()) mediaText = meta[2]
-        if (mediaArt == null || row !== old) artOf(row)?.let { mediaArt = it }
+        refreshArt(row, now)
         mediaRowRef = WeakReference(row)
         mediaAvailable = true
         return row
@@ -2249,9 +2454,11 @@ class MainHook : IXposedHookLoadPackage {
     // View harus sudah menempel di window. Kalau tidak tersedia, pakai drawable blur platform, lalu tint biasa.
     private fun ensurePillBlur(pv: PillView) {
         if (!pv.isAttachedToWindow || pillXosBlur?.get() === pv) return
+        // beri waktu window selesai terpasang (mis. setelah ganti wallpaper / tema) sebelum memasang blur lintas-window
+        if (SystemClock.uptimeMillis() - pillCreatedAt < 700L) return
 
         // 1) blur notifikasi XOS (DepthUtil + TranView)
-        if (pillXosTries < 6) {
+        if (Config.xosBlur && pillXosTries < 6) {
             pillXosTries++
             try {
                 val cl = pv.context.classLoader
@@ -2357,7 +2564,7 @@ class MainHook : IXposedHookLoadPackage {
         val radius = (baseR * k).coerceIn(0f, min(fw, fh) / 2f)
         val blurR = (Config.pillBlurPx * pa).toInt()
         val tintA = (Config.pillTintA * pa).toInt().coerceIn(0, 255)
-        pv.setMedia(pillMediaT, mediaTitle, mediaText, mediaArt)
+        pv.setMedia(pillMediaT, mediaTitle, mediaText, mediaArtBmp)
         // isi mini media tetap berukuran pil diam, di tengah pil yang membesar sedikit
         pv.setContentSize(pr[2], pr[3])
         if (pillMediaT > 0.01f) pv.invalidate()
@@ -2425,7 +2632,9 @@ class MainHook : IXposedHookLoadPackage {
         private var mediaT = 0f
         private var mediaTitle = ""
         private var mediaText = ""
-        private var mediaArt: Drawable? = null
+        private var mediaArt: Bitmap? = null
+        private var marqueeT0 = 0L
+        private val artPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         // ukuran isi (mini media) = ukuran pil diam; isi dipusatkan di dalam pil yang membesar sedikit
         private var contentW = 0f
         private var contentH = 0f
@@ -2462,8 +2671,9 @@ class MainHook : IXposedHookLoadPackage {
             }
         }
 
-        fun setMedia(t: Float, title: String, text: String, art: Drawable?) {
+        fun setMedia(t: Float, title: String, text: String, art: Bitmap?) {
             val changed = t != mediaT
+            if (title != mediaTitle || text != mediaText) marqueeT0 = SystemClock.uptimeMillis()
             mediaT = t
             mediaTitle = title
             mediaText = text
@@ -2532,7 +2742,18 @@ class MainHook : IXposedHookLoadPackage {
             scaleY = 1f
         }
 
+        // onDraw tidak boleh melempar exception (di System UI itu = crash): semua dibungkus
         override fun onDraw(canvas: Canvas) {
+            val sc = canvas.save()
+            try {
+                drawAll(canvas)
+            } catch (_: Throwable) {
+            } finally {
+                try { canvas.restoreToCount(sc) } catch (_: Throwable) { }
+            }
+        }
+
+        private fun drawAll(canvas: Canvas) {
             val w = width.toFloat()
             val h = height.toFloat()
             if (w < 1f || h < 1f) return
@@ -2566,9 +2787,8 @@ class MainHook : IXposedHookLoadPackage {
             artPath.addRoundRect(artBox, 7f * d, 7f * d, Path.Direction.CW)
             canvas.clipPath(artPath)
             val art = mediaArt
-            if (art != null) {
-                art.setBounds(artBox.left.toInt(), artBox.top.toInt(), artBox.right.toInt(), artBox.bottom.toInt())
-                art.draw(canvas)
+            if (art != null && !art.isRecycled) {
+                canvas.drawBitmap(art, null, artBox, artPaint)
             } else {
                 paint.color = Color.argb(70, 255, 255, 255)
                 canvas.drawRect(artBox, paint)
@@ -2583,11 +2803,12 @@ class MainHook : IXposedHookLoadPackage {
             val textL = artBox.right + 9f * d
             val eqR = w - 13f * d
             val maxW = (eqR - 10f * d - textL).coerceAtLeast(10f * d)
-            val title = cut(if (mediaTitle.isBlank()) "Media player" else mediaTitle, titlePaint, maxW)
-            val sub = cut(if (mediaText.isBlank()) "Sedang diputar" else mediaText, subPaint, maxW)
+            val title = if (mediaTitle.isBlank()) "Media player" else mediaTitle
+            val sub = if (mediaText.isBlank()) "Sedang diputar" else mediaText
             val ty = h / 2f - 5f * d - (titlePaint.ascent() + titlePaint.descent()) / 2f
-            canvas.drawText(title, textL, ty, titlePaint)
-            canvas.drawText(sub, textL, ty + 15f * d, subPaint)
+            // judul/artis yang tidak muat: tahan sebentar, lalu bergeser sampai ujungnya terbaca
+            drawMarquee(canvas, title, titlePaint, textL, ty, maxW)
+            drawMarquee(canvas, sub, subPaint, textL, ty + 15f * d, maxW)
 
             val now = SystemClock.uptimeMillis()
             val bw = 2.4f * d
@@ -2601,6 +2822,44 @@ class MainHook : IXposedHookLoadPackage {
                 canvas.drawRoundRect(x, midY - bh / 2f, x + bw, midY + bh / 2f, bw / 2f, bw / 2f, eqPaint)
             }
             canvas.restoreToCount(layer)
+        }
+
+        private fun drawMarquee(canvas: Canvas, s: String, p: Paint, x: Float, y: Float, maxW: Float) {
+            val tw = p.measureText(s)
+            if (tw <= maxW) {
+                canvas.drawText(s, x, y, p)
+                return
+            }
+            val travel = tw - maxW
+            val speed = (Config.marqueeDpSec * d).coerceAtLeast(8f)
+            val scrollMs = (travel / speed * 1000f).toLong().coerceAtLeast(400L)
+            val holdStart = Config.marqueeHoldMs.coerceIn(300L, 6000L)
+            val holdEnd = 1100L
+            val fade = 220L
+            val cycle = holdStart + scrollMs + holdEnd + fade
+            val el = SystemClock.uptimeMillis() - marqueeT0
+            val t = el % cycle
+            var off = 0f
+            var alpha = 1f
+            when {
+                t < holdStart -> {
+                    if (el >= cycle && t < fade) alpha = t.toFloat() / fade
+                }
+                t < holdStart + scrollMs -> off = travel * ((t - holdStart).toFloat() / scrollMs)
+                t < holdStart + scrollMs + holdEnd -> off = travel
+                else -> {
+                    off = travel
+                    alpha = 1f - (t - holdStart - scrollMs - holdEnd).toFloat() / fade
+                }
+            }
+            val old = p.alpha
+            p.alpha = (old * alpha.coerceIn(0f, 1f)).toInt()
+            canvas.save()
+            canvas.clipRect(x, y + p.ascent() - 2f * d, x + maxW, y + p.descent() + 2f * d)
+            canvas.drawText(s, x - off, y, p)
+            canvas.restore()
+            p.alpha = old
+            postInvalidateOnAnimation()
         }
 
         // border kaca: tepi atas terang memudar ke bawah + kilau tipis di dalam
@@ -2718,14 +2977,14 @@ class MainHook : IXposedHookLoadPackage {
 
     private fun updateSlider(sv: View, q: Float, top: Float, bottom: Float, centerX: Float) {
         val root = sv.rootView as? ViewGroup ?: return
-        ensureSlider(root)
-        val s = slider ?: return
         if (q < 0.999f || scrollMaxPx < 2f || labelsBlocked(root)) {
             hideSlider()
             lastScrollSeen = scrollY
             sliderPoke = false
             return
         }
+        ensureSlider(root)
+        val s = slider ?: return
         val dm = root.resources.displayMetrics
         val d = dm.density
         val rl = IntArray(2)
@@ -2875,11 +3134,21 @@ class MainHook : IXposedHookLoadPackage {
         return c
     }
 
+    // Host yang tidak aman untuk disisipi view tambahan
+    private fun unsafeHost(g: ViewGroup): Boolean {
+        val n = g.javaClass.name
+        return g is android.widget.AdapterView<*> || g is android.widget.ScrollView ||
+            n.contains("RecyclerView") || n.contains("ViewPager") || n.contains("MotionLayout")
+    }
+
     // Overlay gelap untuk wallpaper di keadaan 3. Diletakkan TEPAT DI BAWAH jam, supaya jam tidak ikut gelap.
-    // Kalau jam tidak ditemukan di root yang sama, overlay tetap di paling bawah (perilaku lama).
+    // Kalau jam tidak ditemukan di root yang sama (atau induknya tidak aman), overlay di paling bawah root.
+    // Overlay hanya dipasang saat benar-benar dibutuhkan dan dilepas lagi saat tidak (lihat updateDim), supaya
+    // hierarki view sistem tidak disentuh waktu masuk lockscreen / ganti wallpaper.
     private fun ensureDim(root: ViewGroup): View {
         val clock = findClockView(root)
-        val host = (clock?.parent as? ViewGroup) ?: root
+        var host = (clock?.parent as? ViewGroup) ?: root
+        if (!host.isAttachedToWindow || unsafeHost(host)) host = root
         val sameHost = clock != null && clock.parent === host
 
         val cur = dimView ?: View(root.context).also {
@@ -2897,7 +3166,7 @@ class MainHook : IXposedHookLoadPackage {
         )
         if (!placed) {
             (cur.parent as? ViewGroup)?.removeView(cur)
-            val idx = if (sameHost) host.indexOfChild(clock) else 0
+            val idx = if (sameHost) host.indexOfChild(clock).coerceAtLeast(0) else 0
             host.addView(cur, idx, ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
@@ -2906,19 +3175,30 @@ class MainHook : IXposedHookLoadPackage {
 
     private fun updateDim(sv: View, q: Float) {
         val root = sv.rootView as? ViewGroup ?: return
-        val v = ensureDim(root)
-        val amt = if (labelsBlocked(root)) 0f else (q * Config.dimAlpha).coerceIn(0f, 0.85f)
+        val amt = if (dimBroken || labelsBlocked(root) || !Config.dimOn) 0f
+        else (q * Config.dimAlpha).coerceIn(0f, 0.85f)
         if (amt < 0.005f) {
-            if (v.visibility != View.INVISIBLE) v.visibility = View.INVISIBLE
-            v.alpha = 0f
-        } else {
-            if (v.visibility != View.VISIBLE) v.visibility = View.VISIBLE
-            v.alpha = amt
+            hideDim()
+            return
         }
+        val v = try {
+            ensureDim(root)
+        } catch (t: Throwable) {
+            dimBroken = true
+            once("dimFail") { log("dim dimatikan, gagal dipasang: $t") }
+            hideDim()
+            return
+        }
+        if (v.visibility != View.VISIBLE) v.visibility = View.VISIBLE
+        v.alpha = amt
     }
 
+    // sembunyikan dan lepas dari hierarki (tidak ada view tambahan kita di dekat jam saat dim tidak dipakai)
     private fun hideDim() {
-        dimView?.let { it.alpha = 0f; it.visibility = View.INVISIBLE }
+        val v = dimView ?: return
+        v.alpha = 0f
+        if (v.visibility != View.INVISIBLE) v.visibility = View.INVISIBLE
+        try { (v.parent as? ViewGroup)?.removeView(v) } catch (_: Throwable) { }
     }
 
     private fun reset(sv: View?, ctx: Context?) {
@@ -2942,24 +3222,23 @@ class MainHook : IXposedHookLoadPackage {
         // kartu media yang kita sembunyikan dari notification center dikembalikan; sistem yang mengatur lagi sesudahnya
         hiddenMediaRef?.get()?.let { if (it.visibility == View.INVISIBLE) it.visibility = View.VISIBLE }
         hiddenMediaRef = null
+        // kembalikan SEMUA kartu yang pernah kita ubah, bukan hanya anak stack yang sedang dipegang: kalau stack
+        // yang dipegang berbeda dari yang tadi ditata, kartu sisa tertinggal bergeser ke kiri di home screen
+        for (c in rowState.keys.toList()) {
+            val st = rowState[c] ?: continue
+            if (abs(c.translationY - st[1]) < 0.01f) c.translationY = st[0]
+            if (abs(c.translationZ - st[3]) < 0.01f) c.translationZ = st[2]
+            if (st.size > 4 && st[4] != 0f) c.translationX = 0f
+            c.scaleX = 1f
+            c.scaleY = 1f
+            c.clipBounds = null
+            rowState.remove(c)
+        }
+        heldRefs.clear()
         if (sv == null) return
         sv.alpha = 1f
         sv.visibility = View.VISIBLE
         sv.translationY = 0f
-        val g = sv as? ViewGroup ?: return
-        for (i in 0 until g.childCount) {
-            val c = g.getChildAt(i)
-            val st = rowState[c]
-            if (st != null) {
-                if (abs(c.translationY - st[1]) < 0.01f) c.translationY = st[0]
-                if (abs(c.translationZ - st[3]) < 0.01f) c.translationZ = st[2]
-                if (st.size > 4 && st[4] != 0f && abs(c.translationX - st[4]) < 0.5f) c.translationX = 0f
-                c.scaleX = 1f
-                c.scaleY = 1f
-                c.clipBounds = null
-                rowState.remove(c)
-            }
-        }
     }
 
     // ---- tombol "Reset UI" di menu power ----
