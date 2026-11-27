@@ -221,7 +221,15 @@ object Config {
     val cardBgDump: Boolean get() = prop("debug.ioslock.cardbgdump") != "0"
 
     // jarak swipe tiap tahap (dp)
-    val rangeDp: Float get() = prop("debug.ioslock.rangedp").toFloatOrNull() ?: 220f
+    val rangeDp: Float get() = prop("debug.ioslock.rangedp").toFloatOrNull() ?: 150f
+    // responsif: kecepatan swipe (dp/detik) yang dianggap "lempar" -> langsung ke keadaan berikutnya;
+    // openAt = jarak minimal (0..1 dari tahap) untuk membuka dari keadaan 1 tanpa lempar
+    val flingOpenDpS: Float get() = prop("debug.ioslock.flingopen").toFloatOrNull() ?: 450f
+    val openAt: Float get() = prop("debug.ioslock.openat").toFloatOrNull() ?: 0.2f
+    // bentuk dock saat dibuka: kartu berawal sebesar dan sebulat pil lalu melebar tanpa terdistorsi, sudut kembali ke
+    // bentuk semula (matikan: setprop debug.ioslock.morph 0). cardRadiusDp = cadangan radius sudut kartu normal
+    val morph: Boolean get() = prop("debug.ioslock.morph") != "0"
+    val cardRadiusDp: Float get() = prop("debug.ioslock.cardradiusdp").toFloatOrNull() ?: 22f
     val stage2Dp: Float get() = prop("debug.ioslock.stage2dp").toFloatOrNull() ?: 100f
     val bottomZoneDp: Float get() = prop("debug.ioslock.bottomdp").toFloatOrNull() ?: 120f
 
@@ -557,7 +565,7 @@ class MainHook : IXposedHookLoadPackage {
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
         val cl = lpparam.classLoader
-        log("v0.48 loaded into SystemUI")
+        log("v0.49 loaded into SystemUI")
 
         val clockHelper = "com.transsion.keyguard.clock.KeyguardClockHelper"
         val clockInteractor = "com.transsion.keyguard.clock.domain.interactor.KeyguardClockInteractor"
@@ -872,14 +880,20 @@ class MainHook : IXposedHookLoadPackage {
         for (i in 0 until g.childCount) {
             if (isLaidOut(g.getChildAt(i))) return true
         }
-        return false
+        // hanya ada media player (kartunya bukan baris notifikasi): pil media tetap boleh disentuh
+        return Config.splitMedia && mediaAvailable
     }
 
-    // kartu sungguhan di stack (bukan footer, header seksi, atau view kosong)
+    // kartu sungguhan di stack: HANYA baris notifikasi. Dulu semua anak stack yang bukan footer/header lolos, jadi
+    // TrNotificationShelf, HighPriorityNotificationContainer dan MediaContainerView ikut dihitung sebagai kartu
+    // begitu dock terbuka (angka "N Notifications" naik sendiri, mis. 2 -> 3, lalu kembali).
     private fun isCard(c: View): Boolean {
         val n = c.javaClass.name
-        return !(n.contains("Footer") || n.contains("SectionHeader") || n.contains("EmptyShade") ||
-            n.contains("Spacer"))
+        if (n.contains("Footer") || n.contains("SectionHeader") || n.contains("EmptyShade") || n.contains("Spacer")) {
+            return false
+        }
+        if (!Config.splitMedia && n.contains("MediaContainer")) return true
+        return n.contains("ExpandableNotif") || n.contains("NotificationRow")
     }
 
     // view yang masih hidup di layout (tidak GONE, punya ukuran). Dipakai juga untuk pencarian media.
@@ -905,6 +919,15 @@ class MainHook : IXposedHookLoadPackage {
     private fun visH(c: View): Float {
         val raw = rawH(c)
         if (!Config.stable) return raw
+        // kartu media tidak ikut debounce: tingginya berubah saat dibuka dan tidak ada flicker jumlah di sini.
+        // Debounce 250 ms membuatnya tampil pendek/gepeng lalu melompat ke tinggi penuh.
+        if (c === mediaRowRef?.get() || c === soloCardRef?.get()) {
+            if (raw > 0f) {
+                hCache[c] = raw
+                return raw
+            }
+            return hCache[c] ?: 0f
+        }
         val prev = hCache[c]
         if (prev == null || prev <= 0f) {
             if (raw > 0f) hCache[c] = raw
@@ -1072,7 +1095,7 @@ class MainHook : IXposedHookLoadPackage {
             val c = g.getChildAt(i)
             sb.append(" #").append(i).append(' ').append(c.javaClass.simpleName.take(18))
                 .append(when (c.visibility) { View.VISIBLE -> " V "; View.INVISIBLE -> " I "; else -> " G " })
-                .append(c.width).append('x').append(c.height).append('/').append(visH(c).toInt())
+                .append(c.width).append('x').append(c.height).append('/').append(rawH(c).toInt())
                 .append(" tx=").append(c.translationX.toInt())
                 .append(" a=").append("%.2f".format(c.alpha))
                 .append(" pkg=").append(sbnOf(c)?.packageName?.takeLast(16) ?: "-")
@@ -1178,6 +1201,7 @@ class MainHook : IXposedHookLoadPackage {
             pillInRect = false
             velocityTracker?.recycle()
             velocityTracker = VelocityTracker.obtain()
+            velocityTracker?.addMovement(ev)
             downX = ev.rawX
             downY = ev.rawY
             val locked = isLocked(root.context)
@@ -1215,7 +1239,7 @@ class MainHook : IXposedHookLoadPackage {
         }
         if (!tracking) return
 
-        if (a == MotionEvent.ACTION_MOVE) velocityTracker?.addMovement(ev)
+        if (a == MotionEvent.ACTION_MOVE || a == MotionEvent.ACTION_UP) velocityTracker?.addMovement(ev)
 
         // slide horizontal di pil / di atas pil: halaman jumlah <-> mini media player.
         // Kalau tidak ada media player, tidak ada halaman media untuk dituju.
@@ -1256,7 +1280,7 @@ class MainHook : IXposedHookLoadPackage {
         if (!taken && a == MotionEvent.ACTION_MOVE) {
             val dy = downY - ev.rawY
             val dx = ev.rawX - downX
-            val slop = ViewConfiguration.get(root.context).scaledTouchSlop
+            val slop = ViewConfiguration.get(root.context).scaledTouchSlop * 0.7f
             val up = dy > slop
             val down = progress > 0f && -dy > slop
             if ((up || down) && abs(dy) > abs(dx) * 1.2f) {
@@ -1296,13 +1320,32 @@ class MainHook : IXposedHookLoadPackage {
                     } ?: 0f
                     velocityTracker?.recycle()
                     velocityTracker = null
-                    // menempel ke keadaan terdekat: 1 (teks), 2 (kartu muncul), 3 (jam kecil)
+                    // menempel ke keadaan terdekat: 1 (teks), 2 (kartu muncul), 3 (jam kecil).
+                    // Kecepatan jari ikut menentukan: satu swipe cepat dari keadaan 1 langsung masuk keadaan 2.
+                    // (Dulu harus melewati 35% jarak; kurang dari itu menutup lagi, jadi terasa tersendat dan harus swipe ulang.)
+                    val vUp = -v / d
+                    val fUp = vUp > Config.flingOpenDpS
+                    val fDown = vUp < -Config.flingOpenDpS
+                    val openAt = Config.openAt
                     val target = if (soloMedia) {
-                        // dibuka lewat swipe dari pil: cukup lewat 35% untuk membuka. Sudah terbuka lalu ditarik turun:
-                        // lepas sebelum penuh = menutup
-                        if (baseProgress < 0.5f) { if (progress < 0.35f) 0f else 1f }
+                        // dibuka lewat swipe dari pil. Sudah terbuka lalu ditarik turun: lepas sebelum penuh = menutup
+                        if (baseProgress < 0.5f) { if (fUp || (!fDown && progress >= openAt)) 1f else 0f }
                         else { if (progress < 0.97f) 0f else 1f }
-                    } else if (progress < 0.35f) 0f else round(progress).coerceIn(1f, 2f)
+                    } else if (baseProgress < 0.5f) {
+                        when {
+                            fDown -> 0f
+                            fUp -> if (progress > 1.6f) 2f else 1f
+                            progress < openAt -> 0f
+                            else -> if (progress > 1.5f) 2f else 1f
+                        }
+                    } else {
+                        when {
+                            fUp -> 2f
+                            fDown -> if (baseProgress > 1.5f) 1f else 0f
+                            progress < openAt + 0.15f -> 0f
+                            else -> round(progress).coerceIn(1f, 2f)
+                        }
+                    }
                     // target 0 saat mode media aktif harus tetap lewat snap, supaya mode media direset di akhir animasi
                     if (target != progress || (soloMedia && target <= 0.01f)) snap(target)
                     // keadaan 3: lanjut meluncur supaya daftar dan slider tidak terasa berat
@@ -1364,7 +1407,7 @@ class MainHook : IXposedHookLoadPackage {
         if (target >= 1.99f && scrollMaxPx > 2f) sliderPoke = true
         val start = progress
         val an = ValueAnimator.ofFloat(0f, 1f)
-        an.duration = (300f + 220f * abs(target - start)).toLong().coerceAtMost(560L)
+        an.duration = (250f + 170f * abs(target - start)).toLong().coerceAtMost(460L)
         an.interpolator = LinearInterpolator()
         an.addUpdateListener {
             val e = springEase(it.animatedValue as Float)
@@ -1662,7 +1705,8 @@ class MainHook : IXposedHookLoadPackage {
     // ukuran dan geser horizontal kartu saat animasi buka dihitung di applyStack dari nilai ini.
     private fun composeStack(
         la: StateLayout, lb: StateLayout, a: Float, q: Float, stagger: Float,
-        openStagger: Float, origin: Float, outBottom: FloatArray, outScale: FloatArray, outOpen: FloatArray
+        openStagger: Float, origin: Float, outBottom: FloatArray, outScale: FloatArray, outOpen: FloatArray,
+        outFinal: FloatArray
     ) {
         val n = outBottom.size
         val lag = stagger.coerceIn(0f, 0.8f)
@@ -1709,6 +1753,7 @@ class MainHook : IXposedHookLoadPackage {
             }
         }
 
+        for (i in 0 until n) outFinal[i] = outBottom[i]
         for (i in 0 until n) outOpen[i] = 1f
         if (a < 1f) {
             for (i in 0 until n) {
@@ -1716,6 +1761,89 @@ class MainHook : IXposedHookLoadPackage {
                 outOpen[i] = ea
                 outBottom[i] = origin + (outBottom[i] - origin) * ea
             }
+        }
+    }
+
+    // ---- morph bentuk kartu saat dock dibuka / ditutup ----
+
+    // Outline kapsul->kartu: dipasang sementara di baris notifikasi (clipToOutline), dikembalikan setelah animasi
+    private class Morph : ViewOutlineProvider() {
+        var l = -1
+        var t = -1
+        var r = -1
+        var b = -1
+        var rad = -1f
+        var active = false
+        var orig: ViewOutlineProvider? = null
+        var origClip = false
+
+        override fun getOutline(view: View, outline: Outline) {
+            outline.setRoundRect(l, t, r, b, rad)
+        }
+    }
+
+    private val morphs = WeakHashMap<View, Morph>()
+    private val radiusCache = WeakHashMap<View, Float>()
+
+    // radius sudut kartu normal (px): dari kartu itu sendiri kalau bisa dibaca, kalau tidak pakai cadangan
+    private fun cardRadius(card: View): Float {
+        radiusCache[card]?.let { return it }
+        val d = card.resources.displayMetrics.density
+        var r = 0f
+        try {
+            r = (XposedHelpers.callMethod(card, "getCurrentBackgroundRadiusTop") as? Number)?.toFloat() ?: 0f
+        } catch (_: Throwable) { }
+        if (r < 4f * d || r > 60f * d) r = Config.cardRadiusDp * d
+        radiusCache[card] = r
+        return r
+    }
+
+    // ea 0 = kapsul seukuran pil di pusat kartu; ea 1 = kartu penuh. Ukuran area potong dan radius sudut
+    // berubah mulus (smoothstep); radius dibatasi setengah sisi terpendek supaya tetap kapsul di awal.
+    private fun applyMorph(card: View, pillW: Float, pillH: Float, s: Float, ea: Float, real: Float) {
+        val w = card.width.toFloat()
+        if (w < 2f || real < 2f || s < 0.05f) return
+        val e = ea.coerceIn(0f, 1f)
+        val te = e * e * (3f - 2f * e)
+        val pwL = min(pillW / s, w)
+        val phL = min(pillH / s, real)
+        val cw = pwL + (w - pwL) * te
+        val ch = phL + (real - phL) * te
+        val left = (w - cw) / 2f
+        val top = (real - ch) / 2f
+        val r0 = cardRadius(card)
+        val rad = min(min(cw, ch) / 2f, phL / 2f + (r0 - phL / 2f) * te).coerceAtLeast(0f)
+
+        val m = morphs.getOrPut(card) { Morph() }
+        if (card.outlineProvider !== m) {
+            m.orig = card.outlineProvider
+            m.origClip = card.clipToOutline
+            card.outlineProvider = m
+            m.active = true
+        }
+        if (!card.clipToOutline) card.clipToOutline = true
+        val il = left.toInt()
+        val it2 = top.toInt()
+        val ir = (left + cw).toInt()
+        val ib = (top + ch).toInt()
+        if (il != m.l || it2 != m.t || ir != m.r || ib != m.b || abs(rad - m.rad) > 0.4f) {
+            m.l = il
+            m.t = it2
+            m.r = ir
+            m.b = ib
+            m.rad = rad
+            card.invalidateOutline()
+        }
+    }
+
+    private fun clearMorph(card: View) {
+        val m = morphs[card] ?: return
+        if (!m.active) return
+        m.active = false
+        if (card.outlineProvider === m) {
+            card.outlineProvider = m.orig
+            card.clipToOutline = m.origClip
+            card.invalidateOutline()
         }
     }
 
@@ -1912,12 +2040,14 @@ class MainHook : IXposedHookLoadPackage {
             for (i in 0 until n) origin = max(origin, la.bottom[i])
         }
         val pillCX = pg[0] + pg[2] / 2f
+        val pillCY = pg[1] + pg[3] / 2f
         val openScale = Config.openScale.coerceIn(0.2f, 1f)
 
         val bottoms = FloatArray(n)
         val scales = FloatArray(n)
         val opens = FloatArray(n)
-        composeStack(la, lb, a, q, Config.stagger, Config.openStagger, origin, bottoms, scales, opens)
+        val finals = FloatArray(n)
+        composeStack(la, lb, a, q, Config.stagger, Config.openStagger, origin, bottoms, scales, opens, finals)
 
         // gulir + "dock": kartu yang melewati batas bawah tetap kecil dan menumpuk setebal dock.
         // Makin dekat ujung gulir, dock makin tipis, sehingga di ujung kartu terakhir tampil penuh di batas bawah.
@@ -1959,15 +2089,27 @@ class MainHook : IXposedHookLoadPackage {
             // pusat alami memakai tinggi NYATA, pivot juga, supaya skala tidak meleset
             val naturalCenter = loc[1] + baseY + real / 2f
 
-            // ukuran kartu saat animasi buka: dari ukuran pil (lebar pil / lebar kartu, tinggi pil / tinggi kartu)
-            // ke skala keadaan 2. ea = 1 di luar animasi buka, jadi sx = sy = s.
+            // animasi buka (ea 0..1). Mode morph (pil nyala): kartu TIDAK diskala gepeng dari ukuran pil; skalanya
+            // tetap s (isi tidak terdistorsi), dan yang tumbuh adalah area potong berbentuk kapsul seukuran pil yang
+            // melebar sampai seukuran kartu sambil sudutnya kembali ke bentuk semula (lihat applyMorph), jadi terlihat
+            // seolah pilnya yang berubah menjadi notifikasi. Pusat kartu bergerak dari pusat pil ke posisinya.
+            // Mode lama (pil mati): skala non-seragam dari openScale.
             val ea = opens[i]
-            val sx0 = if (toPill) (pg[2] / card.width.toFloat()).coerceIn(0.05f, 1f) else openScale
-            val sy0 = if (toPill) (pg[3] / real).coerceIn(0.05f, 1f) else openScale
-            val sx = sx0 + (s - sx0) * ea
-            val sy = sy0 + (s - sy0) * ea
-
-            val center = bottoms[i] - h * sy / 2f
+            val morphing = Config.morph && toPill && ea < 0.999f
+            val sx: Float
+            val sy: Float
+            val center: Float
+            if (morphing) {
+                sx = s
+                sy = s
+                center = pillCY + ((finals[i] - h * s / 2f) - pillCY) * ea
+            } else {
+                val sx0 = if (toPill) (pg[2] / card.width.toFloat()).coerceIn(0.05f, 1f) else openScale
+                val sy0 = if (toPill) (pg[3] / real).coerceIn(0.05f, 1f) else openScale
+                sx = sx0 + (s - sx0) * ea
+                sy = sy0 + (s - sy0) * ea
+                center = bottoms[i] - h * sy / 2f
+            }
             sb.append(" [").append(card.javaClass.simpleName.take(14)).append(" k=").append(kind)
                 .append(" h=").append(card.height).append("/").append(h.toInt()).append("]")
 
@@ -1995,6 +2137,7 @@ class MainHook : IXposedHookLoadPackage {
             card.translationZ = wz
             card.scaleX = sx
             card.scaleY = sy
+            if (morphing) applyMorph(card, pg[2], pg[3], s, ea, real) else clearMorph(card)
 
             // potong bagian atas kartu yang ter-scroll melewati garis atas daftar; fade-nya digambar oleh mask.
             // bawah kartu dipotong di tinggi stabil kalau tinggi yang digambar sesaat melonjak (anti flick)
@@ -3222,6 +3365,7 @@ class MainHook : IXposedHookLoadPackage {
         // kartu media yang kita sembunyikan dari notification center dikembalikan; sistem yang mengatur lagi sesudahnya
         hiddenMediaRef?.get()?.let { if (it.visibility == View.INVISIBLE) it.visibility = View.VISIBLE }
         hiddenMediaRef = null
+        for (c in morphs.keys.toList()) clearMorph(c)
         // kembalikan SEMUA kartu yang pernah kita ubah, bukan hanya anak stack yang sedang dipegang: kalau stack
         // yang dipegang berbeda dari yang tadi ditata, kartu sisa tertinggal bergeser ke kiri di home screen
         for (c in rowState.keys.toList()) {
