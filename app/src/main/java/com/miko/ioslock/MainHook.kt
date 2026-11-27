@@ -58,6 +58,8 @@ import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
 import java.lang.ref.WeakReference
+import java.text.SimpleDateFormat
+import java.util.Locale
 import java.util.Date
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -100,6 +102,8 @@ object Config {
     val jelly: Float get() = (prop("debug.ioslock.jelly").toFloatOrNull() ?: 1f).coerceIn(0f, 3f)
     // 1 = catat tiap frame (pre / cards / progress) ke logcat. Default mati supaya System UI tidak berat.
     val verbose: Boolean get() = prop("debug.ioslock.verbose") == "1"
+    // log diagnostik ke files/ioslock_diag.txt di System UI (matikan: setprop debug.ioslock.diag 0)
+    val diag: Boolean get() = prop("debug.ioslock.diag") != "0"
 
     // kartu non-baris di stack (mis. kartu record layar / flashlight milik sistem) ikut ditata sebagai kartu
     // (matikan: setprop debug.ioslock.extracards 0). extraclass = potongan nama class yang dipaksa dianggap kartu,
@@ -339,6 +343,7 @@ object Guard {
         }
         if (changed) writeState(st)
         XposedBridge.log("[IOSLock] guard: crashes=${crashes.size} safe=$safe noDim=$noDim noXosBlur=$noXosBlur")
+        Diag.write("guard: crashes=${crashes.size} safe=$safe noDim=$noDim noXosBlur=$noXosBlur")
     }
 
     private fun installHandler() {
@@ -370,6 +375,26 @@ object Guard {
             st["crashes"] = list.takeLast(10).joinToString(",")
             writeState(st)
         }
+    }
+}
+
+object Diag {
+    @Volatile private var file: File? = null
+    private val fmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+
+    fun init(ctx: Context) {
+        if (file != null || !Config.diag) return
+        try { file = File(ctx.filesDir, "ioslock_diag.txt") } catch (_: Throwable) { }
+        write("=== sesi baru ${Date()} ===")
+    }
+
+    @Synchronized fun write(msg: String) {
+        if (!Config.diag) return
+        val f = file ?: return
+        try {
+            if (f.isFile && f.length() > 300_000L) f.writeText(f.readText().takeLast(150_000))
+            f.appendText("[" + fmt.format(Date()) + "] " + msg + "\n")
+        } catch (_: Throwable) { }
     }
 }
 
@@ -668,7 +693,11 @@ class MainHook : IXposedHookLoadPackage {
         // Pengaman crash System UI (lihat object Guard): dipasang sedini mungkin
         hook(cl, "android.app.Application", "onCreate", after = { p ->
             val app = p.thisObject as? Context
-            if (app != null && app.packageName == "com.android.systemui") Guard.init(app)
+            if (app != null && app.packageName == "com.android.systemui") {
+                Guard.init(app)
+                Diag.init(app)
+                log("onCreate systemui, diag aktif")
+            }
         })
 
         // Listener pre-draw kita harus jalan PALING AKHIR. Tiap ada listener baru di ViewTreeObserver stack
@@ -716,6 +745,7 @@ class MainHook : IXposedHookLoadPackage {
 
         // State status bar: hanya ambil alih saat KEYGUARD (bukan shade / QS di lockscreen)
         hook(cl, stateCtl, "setState", after = { p ->
+            diagSnap(stackRef?.get(), "barState")
             val s = p.args.getOrNull(0) as? Int ?: return@hook
             if (s == 1 && barState != 1) {
                 animator?.cancel()
@@ -1701,11 +1731,28 @@ class MainHook : IXposedHookLoadPackage {
 
     // ---- penerapan efek ----
 
+    private var lastDiagSnap = 0L
+    private fun diagSnap(sv: View?, why: String) {
+        if (!Config.diag) return
+        val now = SystemClock.uptimeMillis()
+        if (why == "periodik" && now - lastDiagSnap < 2000L) return
+        lastDiagSnap = now
+        val ctx = sv?.context
+        Diag.write("SNAP $why gesture=${Config.gesture} safe=${Guard.safe} noDim=${Guard.noDim} " +
+            "barState=$barState locked=${ctx?.let { isLocked(it) }} applied=$applied " +
+            "progress=${"%.2f".format(progress)} stackRef=${sv != null} attached=${sv?.isAttachedToWindow} " +
+            "kids=${(sv as? ViewGroup)?.childCount} lastCardN=$lastCardN lastCount=$lastCount " +
+            "media=$mediaAvailable pill=${pill != null} aod=$aod screenOff=$screenOff " +
+            "bouncer=$bouncerHook splitMedia=${Config.splitMedia}")
+    }
+
     private fun applyState() {
         try {
             val sv = stackRef?.get()
             val ctx = sv?.context
             if (ctx != null) Guard.init(ctx)
+            if (ctx != null) Diag.init(ctx)
+            diagSnap(sv, "periodik")
             val locked = ctx != null && isLocked(ctx)
             val onKeyguard = locked && onKeyguardState()
             if (!Config.gesture || !onKeyguard) {
@@ -3996,5 +4043,6 @@ class MainHook : IXposedHookLoadPackage {
     private fun log(msg: String) {
         XposedBridge.log("$tag $msg")
         android.util.Log.i("IOSLock", msg)
+        Diag.write(msg)
     }
 }
