@@ -415,7 +415,7 @@ class MainHook : IXposedHookLoadPackage {
     // kata kunci notifikasi yang BUKAN media player (record layar, screenshot, dll.)
     private val recordHints = listOf("record", "screenrec", "capture")
 
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     @Volatile private var stackRef: WeakReference<View>? = null
 
