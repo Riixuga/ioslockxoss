@@ -2208,10 +2208,10 @@ class MainHook : IXposedHookLoadPackage {
         val e0 = opens[0]
         val e1 = if (n > 1) opens[1] else e0
         return when (i) {
-            0 -> smooth01(e0 / 0.3f)
-            1 -> smooth01(e1 / 0.45f)
+            0 -> smooth01(e0 / 0.1f)
+            1 -> smooth01(e1 / 0.5f)
             else -> {
-                val from = Config.openFadeFrom.coerceIn(0.3f, 0.98f)
+                val from = Config.openFadeFrom.coerceIn(0.98f)
                 smooth01((min(e0, e1) - from) / (1f - from))
             }
         }
