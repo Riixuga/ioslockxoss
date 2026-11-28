@@ -260,6 +260,27 @@ object Config {
     val pillFadeTo: Float get() = prop("debug.ioslock.pillfadeto").toFloatOrNull() ?: 0.45f
     val pillGrowScale: Float get() = prop("debug.ioslock.pillgrowscale").toFloatOrNull() ?: 0.14f
     val pillRiseDp: Float get() = prop("debug.ioslock.pillrise").toFloatOrNull() ?: 14f
+    // v0.56: pil memantul dan "cair" saat KEMBALI muncul ketika keluar dari mode notifikasi / media player (menutup):
+    // lebar dan tinggi pil bergantian menyempit-melebar dengan arah berlawanan (squash and stretch, tinggi sedikit
+    // tertinggal) lalu menetap. Mulai saat kemajuan buka a turun ke pillBounceAt.
+    // pillBounce = besar goyang (0 = mati, 0.13 = sampai 13% lebar), pillBounceHz = kecepatan goyang,
+    // pillBounceDamp = peredaman (makin besar makin cepat diam). Atur: setprop debug.ioslock.pillbounce 0.2
+    val pillBounce: Float get() = prop("debug.ioslock.pillbounce").toFloatOrNull() ?: 0.13f
+    val pillBounceHz: Float get() = prop("debug.ioslock.pillbouncehz").toFloatOrNull() ?: 2.6f
+    val pillBounceDamp: Float get() = prop("debug.ioslock.pillbouncedamp").toFloatOrNull() ?: 4.5f
+    val pillBounceAt: Float get() = prop("debug.ioslock.pillbounceat").toFloatOrNull() ?: 0.3f
+    // v0.56: keadaan 3 dengan notifikasi sedikit (daftar tidak bisa digulir): didorong naik lebih jauh, tumpukan kartu
+    // "pepat" cair seperti menabrak teks Notification Center. Tepi atas tumpukan TETAP di batas yang sama; kartu
+    // memendek ke arah atas, sedikit melebar, lalu memantul kembali (sempat melar) saat dilepas.
+    // overMaxDp = jarak dorong jari yang dihitung penuh (karet), overSquish = pepat maksimum (0.15 = tumpukan
+    // memendek 15%), overWide = pelebaran kartu relatif terhadap pepat, overHz / overDamp = pantulan saat dilepas.
+    // Matikan: setprop debug.ioslock.overbounce 0
+    val overBounce: Boolean get() = prop("debug.ioslock.overbounce") != "0"
+    val overMaxDp: Float get() = prop("debug.ioslock.overmax").toFloatOrNull() ?: 64f
+    val overSquish: Float get() = prop("debug.ioslock.oversquish").toFloatOrNull() ?: 0.15f
+    val overWide: Float get() = prop("debug.ioslock.overwide").toFloatOrNull() ?: 0.25f
+    val overHz: Float get() = prop("debug.ioslock.overhz").toFloatOrNull() ?: 1.9f
+    val overDamp: Float get() = prop("debug.ioslock.overdamp").toFloatOrNull() ?: 4.2f
     // geser kanan/kiri pil (halaman jumlah <-> mini media) juga berlaku kalau dimulai di ATAS pil: zona geser
     // dimulai dari pillZoneTopFrac (0..1 tinggi layar dari atas) sampai tepi bawah pil. Ketukan tetap hanya di pil.
     val pillZoneTopFrac: Float get() = prop("debug.ioslock.pillzonetop").toFloatOrNull() ?: 0.15f
@@ -593,6 +614,13 @@ class MainHook : IXposedHookLoadPackage {
     private var lastTouchAt = 0L
     private val touchWatch = Runnable { watchdog() }
 
+    // v0.56: dorongan melewati keadaan 3 saat daftar tidak bisa digulir (px, + = didorong naik; boleh negatif sesaat
+    // saat memantul kembali = melar) dan animasi pantulannya
+    @Volatile private var overPx = 0f
+    private var overAnim: ValueAnimator? = null
+    // v0.56: animasi menutup sedang berjalan dan pil belum diberi goyang cair (dipicu di updatePill)
+    private var pillWobPending = false
+
     // efek jelly: kecepatan animasi (satuan progress per detik) hanya selama animasi lepas-jari
     @Volatile private var jellyV = 0f
     private var jellyLastP = 0f
@@ -647,7 +675,7 @@ class MainHook : IXposedHookLoadPackage {
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
         val cl = lpparam.classLoader
-        log("v0.55 loaded into SystemUI")
+        log("v0.56 loaded into SystemUI")
 
         val clockHelper = "com.transsion.keyguard.clock.KeyguardClockHelper"
         val clockInteractor = "com.transsion.keyguard.clock.domain.interactor.KeyguardClockInteractor"
@@ -1359,6 +1387,9 @@ class MainHook : IXposedHookLoadPackage {
         if (a == MotionEvent.ACTION_DOWN) {
             animator?.cancel()
             scrollAnimator?.cancel()
+            overAnim?.cancel()
+            overPx = 0f
+            pillWobPending = false
             taken = false
             pillTouch = false
             pillTaken = false
@@ -1499,6 +1530,12 @@ class MainHook : IXposedHookLoadPackage {
                     // di mode media saja jangan naik ke keadaan 3; cukup tarik ke bawah untuk menutup
                     if (soloMedia) progress = progress.coerceAtMost(1f)
                     scrollY = ((dist - l12) * d).coerceIn(0f, scrollMaxPx)
+                    // v0.56: daftar tidak bisa digulir tapi jari masih mendorong naik: dorongan karet (makin jauh makin
+                    // berat, mentok di overMaxDp) dipakai applyStack untuk memepatkan tumpukan ke batas atas
+                    overPx = if (Config.overBounce && !soloMedia && scrollMaxPx <= 2f && dist > l12) {
+                        val maxO = (Config.overMaxDp * d).coerceAtLeast(1f)
+                        maxO * (1f - exp(-((dist - l12) * d) / maxO))
+                    } else 0f
                     if (scrollMaxPx > 2f && progress >= 1.99f) sliderPoke = true
                     applyState()
                     if (Config.verbose) logT("progress", "p=$progress")
@@ -1539,6 +1576,13 @@ class MainHook : IXposedHookLoadPackage {
                     }
                     // target 0 saat mode media aktif harus tetap lewat snap, supaya mode media direset di akhir animasi
                     if (target != progress || (soloMedia && target <= 0.01f)) snap(target)
+                    // v0.56: lepas jari saat tumpukan sedang dipepatkan (atau dilempar naik cepat di keadaan 3 dengan
+                    // daftar yang tidak bisa digulir): pantul kembali dengan goyang cair, sempat melar sebelum diam
+                    if (Config.overBounce && !soloMedia && scrollMaxPx <= 2f && progress >= 1.97f) {
+                        val kick = if (fUp) (vUp / 6000f).coerceIn(0f, 1f) * Config.overMaxDp * d * 0.5f else 0f
+                        val from = max(overPx, kick)
+                        if (from > 1f) springBackOver(from) else overPx = 0f
+                    } else overPx = 0f
                     // keadaan 3: lanjut meluncur supaya daftar dan slider tidak terasa berat
                     if (progress >= 1.97f && scrollMaxPx > 2f && abs(v) > 250f && Config.flingFactor > 0f) {
                         flingScroll(-v * Config.flingFactor)
@@ -1728,6 +1772,8 @@ class MainHook : IXposedHookLoadPackage {
         lastSnapTarget = target
         val start = progress
         val closing = target <= 0.01f
+        // v0.56: menutup (keluar dari mode notifikasi / media player): pil akan memantul cair begitu kembali muncul
+        pillWobPending = closing && start > 0.05f
         val an = ValueAnimator.ofFloat(0f, 1f)
         // lebih lambat dari sebelumnya (dulu 250-460 ms) supaya pantulan dan gerak cairnya terlihat
         an.duration = ((560f + 240f * abs(target - start)).coerceAtMost(900f) * Config.animScale).toLong()
@@ -1759,6 +1805,30 @@ class MainHook : IXposedHookLoadPackage {
             }
         })
         animator = an
+        an.start()
+    }
+
+    // v0.56: pantulan cair setelah tumpukan dipepatkan (lihat overPx): pegas teredam yang mulai dari dorongan terakhir,
+    // melewati nol (tumpukan sempat melar sedikit) lalu diam. Berjalan tiap frame lewat applyState.
+    private fun springBackOver(from: Float) {
+        overAnim?.cancel()
+        val total = 1.1f
+        val w = (2.0 * Math.PI * Config.overHz).toFloat()
+        val an = ValueAnimator.ofFloat(0f, 1f)
+        an.duration = (total * 1000f).toLong()
+        an.interpolator = LinearInterpolator()
+        an.addUpdateListener {
+            val t = it.animatedFraction * total
+            overPx = from * exp(-Config.overDamp * t) * cos(w * t)
+            applyState()
+        }
+        an.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                overPx = 0f
+                applyState()
+            }
+        })
+        overAnim = an
         an.start()
     }
 
@@ -2532,6 +2602,11 @@ class MainHook : IXposedHookLoadPackage {
         // mengikuti kecepatan animasi; saat pantulan berbalik arah, bentuknya ikut bergoyang. Tanpa animasi = 0.
         val animRunning = animator?.isRunning == true || soloAnim?.isRunning == true
         val jl = if (animRunning) min(abs(jellyV) * 0.02f, 0.05f) * Config.jelly else 0f
+        // v0.56: pepat cair tumpukan di keadaan 3 yang tidak bisa digulir: seluruh tumpukan diskala ke arah batas atas
+        // (smallTop), jadi tepi atasnya TIDAK bergeser; positif = memendek, negatif = melar (saat memantul kembali)
+        val sq = if (q >= 0.999f && scrollMaxPx <= 2f && !soloMedia && overPx != 0f) {
+            ((overPx / (Config.overMaxDp * d).coerceAtLeast(1f)) * Config.overSquish).coerceIn(-0.12f, 0.3f)
+        } else 0f
 
         // info untuk debug: logcat | grep IOSLock (hanya kalau debug.ioslock.verbose 1)
         val verbose = Config.verbose
@@ -2589,14 +2664,16 @@ class MainHook : IXposedHookLoadPackage {
                 bsy = sy0 + (s - sy0) * ea
                 center = bottoms[i] - h * bsy / 2f
             }
-            val sx = bsx * (1f - jl * 0.7f)
-            val sy = bsy * (1f + jl)
+            // v0.56: pepat cair di keadaan 3 (lihat overPx): kartu memendek dan sedikit melebar (sq < 0 = melar)
+            val sx = bsx * (1f - jl * 0.7f) * (1f + sq * Config.overWide)
+            val sy = bsy * (1f + jl) * (1f - sq)
             if (verbose) {
                 sb.append(" [").append(card.javaClass.simpleName.take(14)).append(" k=").append(kind)
                     .append(" h=").append(card.height).append("/").append(h.toInt()).append("]")
             }
 
-            val wy = baseY + (center + slide - naturalCenter)
+            val centerQ = if (sq != 0f) smallTop + (center - smallTop) * (1f - sq) else center
+            val wy = baseY + (centerQ + slide - naturalCenter)
             // kartu yang lebih atas selalu di depan
             val wz = baseZ + (n - i) * 3f * d
 
@@ -2777,8 +2854,9 @@ class MainHook : IXposedHookLoadPackage {
         val gt = if (Config.pillOn) pillGrowT(a) else 0f
         ln.translationY = dm.heightPixels * Config.countFrac - rl[1] - hn / 2f - Config.pillRiseDp * d * gt
         val ks = 1f + Config.pillGrowScale * gt
-        ln.scaleX = ks
-        ln.scaleY = ks
+        // v0.56: teks ikut goyang cair pil (wobX / wobY = 1 kalau tidak sedang goyang)
+        ln.scaleX = ks * (pill?.wobX ?: 1f)
+        ln.scaleY = ks * (pill?.wobY ?: 1f)
 
         updatePill(root, a, count, rl)
 
@@ -3186,10 +3264,15 @@ class MainHook : IXposedHookLoadPackage {
 
         // masuk keadaan 2: pil pindah ke belakang kartu. Skala selalu 1 (membesarnya lewat ukuran, bukan skala,
         // supaya sudut tetap bulat)
+        // v0.56: menutup dan pil sudah cukup terlihat: beri goyang pegas cair (lihat PillView.wobble)
+        if (pillWobPending && a <= Config.pillBounceAt && animator?.isRunning == true) {
+            pillWobPending = false
+            pv.wobble(Config.pillBounce, Config.pillBounceHz, Config.pillBounceDamp)
+        }
         if (a > 0.001f) {
             if (a > 0.02f) {
-                pv.scaleX = 1f
-                pv.scaleY = 1f
+                // skala dasar 1; hanya goyang cair (kalau sedang berjalan) yang boleh mengubahnya
+                pv.restScale()
             }
             pv.translationZ = -1f
         } else {
@@ -3333,6 +3416,60 @@ class MainHook : IXposedHookLoadPackage {
             animate().cancel()
         }
 
+        // v0.56: goyang cair saat pil kembali muncul (menutup): lebar dan tinggi bergantian menyempit-melebar dengan
+        // arah berlawanan (volume terasa tetap), tinggi sedikit tertinggal dari lebar, teredam eksponensial.
+        // Mulai dari 0 (tanpa lompatan). Dipisah dari stopGrow karena stopGrow dipanggil tiap frame oleh updatePill.
+        var wobX = 1f
+            private set
+        var wobY = 1f
+            private set
+        private var wobAnim: ValueAnimator? = null
+
+        fun wobble(amp: Float, hz: Float, damp: Float) {
+            if (amp <= 0.001f || hz <= 0.01f) return
+            wobAnim?.cancel()
+            val total = 1.1f
+            val w = (2.0 * Math.PI * hz).toFloat()
+            val lag = 0.045f
+            val an = ValueAnimator.ofFloat(0f, 1f)
+            an.duration = (total * 1000f).toLong()
+            an.interpolator = LinearInterpolator()
+            an.addUpdateListener {
+                val t = it.animatedFraction * total
+                val tx = exp(-damp * t) * sin(w * t)
+                val ty = if (t > lag) exp(-damp * (t - lag)) * sin(w * (t - lag)) else 0f
+                wobX = 1f - amp * tx
+                wobY = 1f + amp * 0.8f * ty
+                scaleX = wobX
+                scaleY = wobY
+            }
+            an.addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (wobAnim === animation) wobAnim = null
+                    wobX = 1f
+                    wobY = 1f
+                    scaleX = 1f
+                    scaleY = 1f
+                }
+            })
+            wobAnim = an
+            an.start()
+        }
+
+        fun cancelWobble() {
+            val an = wobAnim
+            wobAnim = null
+            an?.cancel()
+            wobX = 1f
+            wobY = 1f
+        }
+
+        // skala dasar pil = 1, kecuali sedang goyang cair
+        fun restScale() {
+            scaleX = wobX
+            scaleY = wobY
+        }
+
         // muncul dengan grow-in yang benar-benar memantul (overshoot): membesar sedikit melewati ukuran asli
         // lalu menetap. Alpha dianimasikan terpisah (tidak ikut overshoot).
         fun showBouncy() {
@@ -3340,6 +3477,7 @@ class MainHook : IXposedHookLoadPackage {
             shown = true
             hiding = false
             stopGrow()
+            cancelWobble()
             alpha = 0f
             scaleX = 0.55f
             scaleY = 0.55f
@@ -3372,6 +3510,7 @@ class MainHook : IXposedHookLoadPackage {
             shown = false
             hiding = true
             stopGrow()
+            cancelWobble()
             animate().alpha(0f).scaleX(0.72f).scaleY(0.72f)
                 .setDuration((240f * Config.animScale).toLong())
                 .setInterpolator(DecelerateInterpolator(2f))
@@ -3388,6 +3527,7 @@ class MainHook : IXposedHookLoadPackage {
 
         fun cancelAnimations() {
             stopGrow()
+            cancelWobble()
             shown = false
             hiding = false
             alpha = 1f
@@ -3876,6 +4016,9 @@ class MainHook : IXposedHookLoadPackage {
         soloOpenT = 0f
         soloMissAt = 0L
         stopJelly()
+        overAnim?.cancel()
+        overPx = 0f
+        pillWobPending = false
         stackOpen = false
         stackLocked = false
         hideDim()
