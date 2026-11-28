@@ -311,7 +311,7 @@ class MainHook : IXposedHookLoadPackage {
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
         val cl = lpparam.classLoader
-        log("v0.59 loaded into SystemUI")
+        log("v0.60 loaded into SystemUI")
 
         val clockHelper = "com.transsion.keyguard.clock.KeyguardClockHelper"
         val clockInteractor = "com.transsion.keyguard.clock.domain.interactor.KeyguardClockInteractor"
@@ -1734,33 +1734,49 @@ class MainHook : IXposedHookLoadPackage {
     private fun composeStack(
         la: StateLayout, lb: StateLayout, a: Float, q: Float, stagger: Float,
         openStagger: Float, origin: Float, outBottom: FloatArray, outScale: FloatArray, outOpen: FloatArray,
-        outFinal: FloatArray
+        outFinal: FloatArray, hs: FloatArray, gapA: Float
     ) {
         val n = outBottom.size
         val lag = stagger.coerceIn(0f, 0.8f)
         val m = n - 1
 
-        // v0.59: kartu ke-4 dst. memakai progres yang sama dengan kartu ke-3 (tidak lagi menunggu gerbang)
+        // progres kartu ke-2 dan ke-3 (0 = posisi keadaan 2, 1 = posisi keadaan 3)
         val e = FloatArray(n)
-        for (i in 1 until n) {
-            val r = min(i, 2)
-            val start = if (m > 1) lag * (r - 1) / (m - 1) else 0f
+        for (i in 1 until min(n, 3)) {
+            val start = if (m > 1) lag * (i - 1) / (m - 1) else 0f
             val t = ((q - start) / (1f - lag)).coerceIn(0f, 1f)
             e[i] = t + (t * t * (3f - 2f * t) - t) * 0.5f
         }
 
-        // semua kartu berantai pada kartu di depannya: jaraknya membuka dari jarak keadaan 2 ke keadaan 3,
-        // jadi tidak pernah ada celah lebih besar dari jarak akhirnya. cap: tidak turun melewati kedua ujung
         var prev = la.bottom[0] + (lb.bottom[0] - la.bottom[0]) * q
         outBottom[0] = prev
         outScale[0] = 1f + (lb.scale[0] - 1f) * q
         for (i in 1 until n) {
             val dA = la.bottom[i] - la.bottom[i - 1]
             val dB = lb.bottom[i] - lb.bottom[i - 1]
-            val cap = max(la.bottom[i], lb.bottom[i])
-            prev = min(prev + dA + (dB - dA) * e[i], cap)
+            val travel = la.bottom[i] - lb.bottom[i]
+            // jarak tepi bawah kartu depan ke tepi bawah kartu ini kalau jaraknya tepat gap default keadaan 2
+            val reach = hs[i] * la.scale[i] + gapA
+            val grow = dB - reach
+            val s: Float
+            if (i <= 2) {
+                // kartu 2 dan 3: berurutan, mengikuti kartu di depannya
+                val cap = max(la.bottom[i], lb.bottom[i])
+                prev = min(prev + dA + (dB - dA) * e[i], cap)
+                s = e[i]
+            } else if (travel > 0.5f && dB >= hs[i] * lb.scale[i] && travel + grow > 1f) {
+                // v0.60: kartu ke-4 dst. MENUNGGU di posisi keadaan 2 sampai tepi bawah kartu di depannya naik ke
+                // batas (satu gap default di atas tepi atas kartu ini), lalu ikut bergerak. Selama bergerak,
+                // jaraknya berubah halus dari gap keadaan 2 ke gap keadaan 3 sambil kartu membesar ke ukuran penuh
+                prev = min(la.bottom[i], (travel * (prev + reach) + grow * la.bottom[i]) / (travel + grow))
+                s = ((la.bottom[i] - prev) / travel).coerceIn(0f, 1f)
+            } else {
+                // kartu yang tujuannya tetap di tumpukan bawah: hanya bergeser sedikit mengikuti jari
+                prev = la.bottom[i] - travel * q
+                s = q
+            }
             outBottom[i] = prev
-            outScale[i] = la.scale[i] + (lb.scale[i] - la.scale[i]) * e[i]
+            outScale[i] = la.scale[i] + (lb.scale[i] - la.scale[i]) * s
         }
 
         for (i in 0 until n) outFinal[i] = outBottom[i]
@@ -2106,7 +2122,10 @@ class MainHook : IXposedHookLoadPackage {
         val scales = FloatArray(n)
         val opens = FloatArray(n)
         val finals = FloatArray(n)
-        composeStack(la, lb, a, q, Config.stagger, Config.openStagger, origin, bottoms, scales, opens, finals)
+        composeStack(
+            la, lb, a, q, Config.stagger, Config.openStagger, origin, bottoms, scales, opens, finals,
+            hs, Config.gap2Dp * d
+        )
 
         sv.alpha = if (soloMedia || a >= 0.999f) 1f else (a * 8f).coerceAtMost(1f)
 
