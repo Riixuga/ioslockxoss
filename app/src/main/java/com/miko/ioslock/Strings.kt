@@ -6,7 +6,7 @@ import java.util.Locale
 
 /** Informasi aplikasi (dipakai di halaman About dan laporan bug). */
 object AppInfo {
-    const val VERSION = "1.1"
+    const val VERSION = "1.2"
     const val AUTHOR = "Miko Batagor"
     const val CHANNEL_NAME = "Batagor stuff"
     const val CHANNEL_URL = "https://t.me/jstzrvxstuff"
@@ -201,34 +201,49 @@ object Strings {
         "wn_fixes" to arrayOf("Bug fixes", "Perbaikan bug", "إصلاح الأخطاء"),
         "wn_new" to arrayOf("New", "Tambahan", "الجديد"),
         "wn_fix1" to arrayOf(
-            "Added protection against System UI crash loops after changing the lock screen wallpaper. Risky effects switch off automatically if System UI keeps crashing.",
-            "Ditambahkan pengaman agar System UI tidak crash berulang (loop) setelah mengganti wallpaper layar kunci. Efek berisiko mati otomatis jika System UI terus crash.",
-            "تمت إضافة حماية من تعطّل واجهة النظام المتكرر بعد تغيير خلفية شاشة القفل. تُعطَّل التأثيرات الخطرة تلقائيًا إذا استمر التعطّل."
+            "Notifications no longer slide down or leave a gap when the dock opens; each card now moves straight to its place in the open list.",
+            "Notifikasi tidak lagi melorot ke bawah atau menyisakan celah saat dock dibuka; tiap kartu langsung bergerak ke tempatnya di daftar.",
+            "لم تعد الإشعارات تنزلق إلى الأسفل أو تترك فراغًا عند فتح الحزمة؛ كل بطاقة تنتقل الآن مباشرة إلى مكانها في القائمة."
         ),
         "wn_fix2" to arrayOf(
-            "Fixed notifications sometimes shifting to the left on the home screen.",
-            "Memperbaiki notifikasi yang kadang bergeser ke kiri di home screen.",
-            "إصلاح انزياح الإشعارات أحيانًا إلى اليسار في الشاشة الرئيسية."
+            "The closed stack now shows as one fine edge behind the last full notification, so the fourth card and beyond no longer spill past the bottom of the screen.",
+            "Tumpukan saat tertutup kini hanya menampilkan satu tepi tipis di belakang notifikasi penuh terakhir, jadi kartu ke-4 dan seterusnya tidak lagi meluber ke bawah layar.",
+            "تظهر الحزمة المغلقة الآن كحافة رقيقة واحدة خلف آخر إشعار مكتمل، فلن تتجاوز البطاقة الرابعة وما بعدها حدود أسفل الشاشة."
         ),
         "wn_fix3" to arrayOf(
-            "Fixed the album art in the music pill not updating when the song changes.",
-            "Memperbaiki foto album di pil musik yang tidak berubah saat lagu berganti.",
-            "إصلاح عدم تحديث صورة الألبوم في كبسولة الموسيقى عند تغيّر الأغنية."
+            "Fixed cards 4 and beyond getting stuck behind the card in front of them; they now wait in place, then follow smoothly with the gap easing in while you swipe.",
+            "Memperbaiki kartu ke-4 dan seterusnya yang tersangkut di belakang kartu depannya; sekarang kartu menunggu di tempatnya lalu ikut bergerak halus dengan jarak yang mengalir saat di-swipe.",
+            "إصلاح تعليق البطاقات من الرابعة فما بعد خلف البطاقة التي أمامها؛ تنتظر الآن في مكانها ثم تتحرك بسلاسة مع تباعد متدرّج أثناء السحب."
+        ),
+        "wn_fix4" to arrayOf(
+            "A scrollable notification list no longer jumps up and leaves a gap at the bottom; the squish and bounce now feel the same on every list.",
+            "Daftar notifikasi yang bisa digulir tidak lagi terangkat dan meninggalkan celah di bawah; efek pepat dan pantulannya kini sama untuk semua daftar.",
+            "لم تعد قائمة الإشعارات القابلة للتمرير ترتفع وتترك فراغًا في الأسفل؛ تأثير الانضغاط والارتداد صار واحدًا لكل القوائم."
+        ),
+        "wn_fix5" to arrayOf(
+            "System notifications such as screen recording or the flashlight now count as a single notification, so the pill no longer shows an inflated number.",
+            "Notifikasi sistem seperti rekam layar atau senter sekarang dihitung satu, jadi pil tidak lagi menampilkan jumlah yang kebesaran.",
+            "الإشعارات النظامية مثل تسجيل الشاشة أو المصباح تُحتسب الآن كإشعار واحد، فلن تعرض الكبسولة رقمًا مبالغًا فيه."
         ),
         "wn_new1" to arrayOf(
-            "Long song titles in the music pill now pause, then scroll so you can read all of it.",
-            "Judul lagu yang panjang di pil musik sekarang bertahan sebentar lalu bergeser agar terbaca semua.",
-            "عناوين الأغاني الطويلة في كبسولة الموسيقى تتوقف قليلًا ثم تتحرك لتقرأها كاملة."
+            "Cards fade in gradually as the notification dock opens, following the pill; the stack behind appears one card at a time.",
+            "Kartu memudar masuk bertahap saat dock notifikasi dibuka, mengikuti pil; tumpukan di belakangnya muncul satu per satu.",
+            "تظهر البطاقات تدريجيًا عند فتح حزمة الإشعارات مع الكبسولة، وتظهر الحزمة خلفها بطاقةً تلو الأخرى."
         ),
         "wn_new2" to arrayOf(
-            "Crash details are now saved and included in bug reports, so problems can be fixed faster.",
-            "Detail crash sekarang disimpan dan ikut terkirim di laporan bug supaya masalah lebih cepat diperbaiki.",
-            "تُحفظ تفاصيل التعطّل الآن وتُرفق مع تقارير الأخطاء لتسريع الإصلاح."
+            "The media player card now grows out of the mini player and fades together with the pill, just like notification cards.",
+            "Kartu media player sekarang tumbuh dari mini player dan memudar bersama pil, sama seperti kartu notifikasi.",
+            "بطاقة مشغّل الوسائط تنمو الآن من المشغّل المصغّر وتتلاشى مع الكبسولة، تمامًا كبطاقات الإشعارات."
         ),
         "wn_new3" to arrayOf(
-            "A notice and these patch notes appear when the app is opened for the first time.",
-            "Pemberitahuan dan catatan pembaruan ini muncul saat aplikasi dibuka pertama kali.",
-            "يظهر تنبيه وملاحظات التحديث هذه عند فتح التطبيق لأول مرة."
+            "Pulling the pill down or swiping it sideways at the page edge gives a soft rubber effect, and the pill bounces gently when it comes back after closing.",
+            "Menarik pil ke bawah atau menggesernya ke samping di ujung halaman memberi efek karet yang lembut, dan pil memantul halus saat muncul kembali setelah ditutup.",
+            "سحب الكبسولة إلى الأسفل أو جانبيًا عند حد الصفحة يمنح تأثيرًا مطاطيًا ناعمًا، وترتد الكبسولة بلطف عند عودتها بعد الإغلاق."
+        ),
+        "wn_new4" to arrayOf(
+            "Pushing the stack past the end of the list squishes it like jelly against the bottom, then it springs back.",
+            "Mendorong tumpukan melewati ujung daftar membuatnya pepat seperti jelly, lalu memantul kembali.",
+            "دفع الحزمة بعد نهاية القائمة يجعلها تنضغط كالهلام ثم ترتد إلى مكانها."
         ),
         "problem_required" to arrayOf(
             "Please describe the problem first",

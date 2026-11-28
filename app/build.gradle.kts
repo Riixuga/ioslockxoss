@@ -9,8 +9,8 @@ android {
         applicationId = "com.miko.ioslock"
         minSdk = 28
         targetSdk = 34
-        versionCode = 51
-        versionName = "1.1-ease"
+        versionCode = 52
+        versionName = "1.2-ease"
     }
     buildTypes { release { isMinifyEnabled = false } }
     compileOptions {
