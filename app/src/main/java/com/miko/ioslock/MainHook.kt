@@ -169,6 +169,9 @@ object Config {
     // Atur: setprop debug.ioslock.backfadedelay 0.12 / debug.ioslock.backfadestep 0.06
     val backFadeDelay: Float get() = prop("debug.ioslock.backfadedelay").toFloatOrNull() ?: 0.08f
     val backFadeStep: Float get() = prop("debug.ioslock.backfadestep").toFloatOrNull() ?: 0.04f
+    // v0.55: kartu media player (mode media saja) ikut fade-in terhubung dengan pil, sama seperti kartu 1 dan 2.
+    // Matikan: setprop debug.ioslock.mediafade 0
+    val mediaOpenFade: Boolean get() = prop("debug.ioslock.mediafade") != "0"
     // keadaan 2 -> 3: kartu ke-4 dan seterusnya tetap di posisi awal sampai kartu di depannya
     // mencapai lockAt (0..1 dari gerakan kartu itu). Makin kecil = makin cepat kartu berikutnya ikut bergerak.
     val lockAt: Float get() = prop("debug.ioslock.lockat").toFloatOrNull() ?: 0.5f
@@ -644,7 +647,7 @@ class MainHook : IXposedHookLoadPackage {
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
         val cl = lpparam.classLoader
-        log("v0.53 loaded into SystemUI")
+        log("v0.55 loaded into SystemUI")
 
         val clockHelper = "com.transsion.keyguard.clock.KeyguardClockHelper"
         val clockInteractor = "com.transsion.keyguard.clock.domain.interactor.KeyguardClockInteractor"
@@ -2233,9 +2236,13 @@ class MainHook : IXposedHookLoadPackage {
     // v0.53: kartu 1 dan 2 memudar masuk mengikuti pil (linkedFade), bukan menunggu kemajuan buka masing-masing.
     // v0.54: kartu 3 dst. memakai jendela fade yang sama tetapi digeser ke belakang (backFadeDelay untuk kartu 3,
     // ditambah backFadeStep per kartu berikutnya), jadi muncul lebih lambat dan bergantian seperti tumpukan.
-    // Geseran dibatasi agar jendela terakhir selesai sebelum a = 0.9. Mode media saja tidak ikut.
+    // Geseran dibatasi agar jendela terakhir selesai sebelum a = 0.9.
+    // v0.55: mode media saja (kartu media player, 2B) sekarang ikut: kartunya memakai jendela fade kartu 1 dan 2
+    // (linkedFade), jadi memudar masuk tepat saat pil mini media memudar keluar, dan isinya ikut tumbuh dari
+    // kapsul lewat openGrow (ea yang sama dengan kartu 1). Matikan hanya untuk media: setprop debug.ioslock.mediafade 0
     private fun openFadeOf(i: Int, n: Int, a: Float, opens: FloatArray): Float {
-        if (!Config.openFade || soloMedia || a >= 0.999f || n <= 0) return 1f
+        if (!Config.openFade || a >= 0.999f || n <= 0) return 1f
+        if (soloMedia) return if (Config.mediaOpenFade) linkedFade(a) else 1f
         if (i < 2) return linkedFade(a)
         val maxShift = (0.9f - max(Config.cardFadeTo, Config.cardFadeFrom + 0.05f)).coerceAtLeast(0f)
         val shift = (Config.backFadeDelay + Config.backFadeStep * (i - 2)).coerceIn(0f, maxShift)
