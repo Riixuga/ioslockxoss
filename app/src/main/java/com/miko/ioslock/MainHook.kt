@@ -144,6 +144,7 @@ object Config {
     val openContentMin: Float get() = prop("debug.ioslock.opencontentmin").toFloatOrNull() ?: 0.3f
     // v0.51: selisih posisi kartu di belakang saat baru keluar dari pil (dp per kartu, maks 3 kartu), supaya sejak
     // awal sudah terlihat bertumpuk. Mengecil ke 0 selagi kartu bergerak ke posisinya. 0 = mati.
+    val firstSpeed: Float get() = prop("debug.ioslock.firstspeed").toFloatOrNull() ?: 2f
     val openDepthDp: Float get() = prop("debug.ioslock.opendepth").toFloatOrNull() ?: 6f
     // v0.52: kartu muncul bertahap (fade in) saat Notification Center baru dibuka: kartu 1 dan 2 memudar masuk sesuai
     // kemajuan buka masing-masing, sedangkan tumpukan di belakangnya (kartu 3 dst.) tetap transparan penuh sampai
@@ -2081,11 +2082,9 @@ class MainHook : IXposedHookLoadPackage {
             }
         }
 
-        for (i in 0 until n) outFinal[i] = outBottom[i]
-        for (i in 0 until n) outOpen[i] = 1f
-        if (a < 1f) {
-            for (i in 0 until n) {
-                val ea = openProgress(i, n, a, openStagger)
+                   for (i in 0 until n) {
+                val aI = if (i == 0) (a * Config.firstSpeed.coerceIn(1f, 5f)).coerceAtMost(1f) else a
+                val ea = openProgress(i, n, aI, openStagger)
                 outOpen[i] = ea
                 outBottom[i] = origin + (outBottom[i] - origin) * ea
             }
