@@ -78,6 +78,9 @@ class MainHook : IXposedHookLoadPackage {
         const val PILL_PULL_DP = 10f
         const val PILL_PULL_STRETCH = 0.06f
 
+        // v0.59: keadaan 2, jarak maksimum (dp) tumpukan belakang mengintip di bawah kartu penuh terakhir
+        const val DOCK2_PEEK_DP = 17f
+
         // jenis geser karet pada pil
         const val RUBBER_NONE = 0
         const val RUBBER_H = 1   // horizontal: satu halaman, atau sudah di ujung halaman
@@ -308,7 +311,7 @@ class MainHook : IXposedHookLoadPackage {
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
         val cl = lpparam.classLoader
-        log("v0.58 loaded into SystemUI")
+        log("v0.59 loaded into SystemUI")
 
         val clockHelper = "com.transsion.keyguard.clock.KeyguardClockHelper"
         val clockInteractor = "com.transsion.keyguard.clock.domain.interactor.KeyguardClockInteractor"
@@ -1602,10 +1605,6 @@ class MainHook : IXposedHookLoadPackage {
         return peek * (1f - powf(decay, m)) / (1f - decay)
     }
 
-    // tinggi total tumpukan belakang (dock keadaan 2): tiap kartu hanya mengintip sedikit di bawah kartu di depannya
-    private fun dockReserve(count: Int, peek: Float, decay: Float): Float =
-        if (count <= 0) 0f else bandOffset(count, peek, decay)
-
     private fun layoutState(
         baseYs: FloatArray, hs: FloatArray, top: Float, gap: Float,
         maxFull: Int, maxBands: Int, limit: Float, minPeek: Float, maxFrac: Float,
@@ -1664,26 +1663,31 @@ class MainHook : IXposedHookLoadPackage {
         return out
     }
 
-    // kartu di belakang kartu penuh terakhir ditumpuk rapat: tiap kartu mengintip 'peek' lebih ke bawah
-    // dari kartu di depannya dan makin menyusut, tidak direntangkan sampai garis bawah (kartu ke-4 tidak tertinggal)
-    private fun placeDock(
-        out: StateLayout, from: Int, baseBottom: Float, hs: FloatArray,
-        peek: Float, decay: Float, scaleStep: Float, limit: Float
-    ) {
-        val n = hs.size
+    // keadaan 2: semua kartu di belakang kartu penuh terakhir diam tepat di belakangnya dan hanya mengintip
+    // sedikit ('peek') ke bawah, berapa pun jumlah kartunya (tidak bertingkat makin ke bawah).
+    // Kartu belakang pertama 88% peek, kedua 98%, sisanya (dan kartu terakhir) 100%: terlihat satu tepi tumpukan
+    private fun placeDock(out: StateLayout, from: Int, baseBottom: Float, peek: Float, scaleStep: Float) {
+        val n = out.bottom.size
         for (i in from until n) {
-            val j = i - from + 1
-            out.bottom[i] = min(baseBottom + bandOffset(j, peek, decay), limit)
-            out.scale[i] = (1f - scaleStep * j).coerceAtLeast(0.5f)
+            val j = i - from
+            val f = when {
+                i == n - 1 -> 1f
+                j == 0 -> 0.88f
+                j == 1 -> 0.98f
+                else -> 1f
+            }
+            out.bottom[i] = baseBottom + peek * f
+            out.scale[i] = 1f - scaleStep * min(j + 1, 3)
             out.kind[i] = 1
         }
     }
 
     // keadaan 2 gaya dock: 'full' kartu depan tampil penuh dengan jarak gap (boleh sedikit menumpuk),
-    // kartu sisanya ditumpuk rapat di belakang kartu penuh terakhir
+    // kartu sisanya ditumpuk di belakang kartu penuh terakhir. Tebal tumpukan = sisa ruang sampai limit,
+    // dibatasi antara minPeek dan maxPeek
     private fun layoutDockStack(
         hs: FloatArray, top: Float, gap: Float, full: Int, limit: Float,
-        peek: Float, decay: Float, scaleStep: Float, frontScale: Float, overlapMax: Float
+        minPeek: Float, maxPeek: Float, scaleStep: Float, frontScale: Float, overlapMax: Float
     ): StateLayout {
         val n = hs.size
         val out = StateLayout(n)
@@ -1691,7 +1695,7 @@ class MainHook : IXposedHookLoadPackage {
 
         var sumH = 0f
         for (i in 0 until k) sumH += hs[i]
-        val avail = limit - dockReserve(n - k, peek, decay) - top
+        val avail = limit - (if (n > k) minPeek else 0f) - top
         val g = if (k > 1) ((avail - sumH) / (k - 1)).coerceIn(-overlapMax, gap) else gap
 
         var y = top
@@ -1702,19 +1706,21 @@ class MainHook : IXposedHookLoadPackage {
             out.kind[i] = 0
             y += g
         }
-        placeDock(out, k, out.bottom[k - 1], hs, peek, decay, scaleStep, limit)
+        val base = out.bottom[k - 1]
+        val peek = (limit - base).coerceIn(minPeek, max(maxPeek, minPeek))
+        placeDock(out, k, base, peek, scaleStep)
         return out
     }
 
     // apakah 'full' kartu depan masih muat di atas garis bawah, dengan sisa ruang untuk tumpukan belakang
     private fun dockFits(
-        hs: FloatArray, top: Float, full: Int, limit: Float, peek: Float, decay: Float, overlapMax: Float
+        hs: FloatArray, top: Float, full: Int, limit: Float, minPeek: Float, overlapMax: Float
     ): Boolean {
         val n = hs.size
         val k = full.coerceIn(1, n)
         var sum = 0f
         for (i in 0 until k) sum += hs[i]
-        val avail = limit - dockReserve(n - k, peek, decay) - top
+        val avail = limit - (if (n > k) minPeek else 0f) - top
         return if (k > 1) (avail - sum) / (k - 1) >= -overlapMax else sum <= avail
     }
 
@@ -1732,42 +1738,29 @@ class MainHook : IXposedHookLoadPackage {
     ) {
         val n = outBottom.size
         val lag = stagger.coerceIn(0f, 0.8f)
-        val lockAt = Config.lockAt.coerceIn(0.05f, 0.95f)
         val m = n - 1
 
+        // v0.59: kartu ke-4 dst. memakai progres yang sama dengan kartu ke-3 (tidak lagi menunggu gerbang)
         val e = FloatArray(n)
-        var gate = 0f
         for (i in 1 until n) {
-            val start: Float
-            val span: Float
-            if (i <= 2) {
-                start = if (m > 1) lag * (i - 1) / (m - 1) else 0f
-                span = 1f - lag
-            } else {
-                start = gate.coerceAtMost(0.999f)
-                span = 1f - start
-            }
-            val t = ((q - start) / span).coerceIn(0f, 1f)
+            val r = min(i, 2)
+            val start = if (m > 1) lag * (r - 1) / (m - 1) else 0f
+            val t = ((q - start) / (1f - lag)).coerceIn(0f, 1f)
             e[i] = t + (t * t * (3f - 2f * t) - t) * 0.5f
-            gate = start + lockAt * span
         }
 
+        // semua kartu berantai pada kartu di depannya: jaraknya membuka dari jarak keadaan 2 ke keadaan 3,
+        // jadi tidak pernah ada celah lebih besar dari jarak akhirnya. cap: tidak turun melewati kedua ujung
         var prev = la.bottom[0] + (lb.bottom[0] - la.bottom[0]) * q
         outBottom[0] = prev
-        outScale[0] = 1f
+        outScale[0] = 1f + (lb.scale[0] - 1f) * q
         for (i in 1 until n) {
-            val ei = e[i]
-            if (i <= 2) {
-                val dA = la.bottom[i] - la.bottom[i - 1]
-                val dB = lb.bottom[i] - lb.bottom[i - 1]
-                val cap = max(la.bottom[i], lb.bottom[i])
-                prev = min(prev + dA + (dB - dA) * ei, cap)
-                outBottom[i] = prev
-                outScale[i] = la.scale[i] + (lb.scale[i] - la.scale[i]) * ei
-            } else {
-                outBottom[i] = la.bottom[i] + (lb.bottom[i] - la.bottom[i]) * ei
-                outScale[i] = la.scale[i] + (lb.scale[i] - la.scale[i]) * ei
-            }
+            val dA = la.bottom[i] - la.bottom[i - 1]
+            val dB = lb.bottom[i] - lb.bottom[i - 1]
+            val cap = max(la.bottom[i], lb.bottom[i])
+            prev = min(prev + dA + (dB - dA) * e[i], cap)
+            outBottom[i] = prev
+            outScale[i] = la.scale[i] + (lb.scale[i] - la.scale[i]) * e[i]
         }
 
         for (i in 0 until n) outFinal[i] = outBottom[i]
@@ -2056,9 +2049,9 @@ class MainHook : IXposedHookLoadPackage {
             Config.dockStack2 -> {
                 val overlapPx = Config.overlap2Dp * d
                 var full = min(Config.full2.coerceAtLeast(1), n)
-                while (full > 1 && !dockFits(hs, top2, full, bottom2, minPeek, decay, overlapPx)) full--
+                while (full > 1 && !dockFits(hs, top2, full, bottom2, minPeek, overlapPx)) full--
                 layoutDockStack(
-                    hs, top2, Config.gap2Dp * d, full, bottom2, minPeek, decay, step,
+                    hs, top2, Config.gap2Dp * d, full, bottom2, minPeek, DOCK2_PEEK_DP * d, step,
                     Config.front2Scale.coerceIn(1f, 1.2f), overlapPx
                 )
             }
@@ -2072,9 +2065,6 @@ class MainHook : IXposedHookLoadPackage {
         if (q < 0.999f) scrollY = 0f
         scrollY = scrollY.coerceIn(0f, scrollMaxPx)
         val scroll = scrollY
-        // daftar yang bisa digulir tidak lagi digeser ke atas saat karet di bawah (itu yang membuat celah);
-        // efek pepat di bawah dipakai sama seperti daftar yang tidak bisa digulir
-        val scrollVis = scroll
 
         // dihitung sebelum titik asal, karena menghitung ulang pillGeo
         updateLabels(sv, a, targetTop, count)
@@ -2093,6 +2083,25 @@ class MainHook : IXposedHookLoadPackage {
         val pillCY = pg[1] + pg[3] / 2f
         val openScale = Config.openScale.coerceIn(0.2f, 1f)
 
+        // v0.59: posisi akhir keadaan 3 (gulir + tumpukan bawah) dihitung SEBELUM digabung dengan keadaan 2,
+        // jadi saat swipe kartu bergerak langsung ke tujuannya, tidak turun dulu ke bawah layar.
+        // Daftar tidak digeser karet ke atas saat di ujung bawah (efek pepat di bawah yang dipakai)
+        val dock = if (scrollMaxPx > 0f) min(Config.dockDp * d, scrollMaxPx - scroll) else 0f
+        val fullLimit = limit - dock
+        val ref = (Config.dockRefDp * d).coerceAtLeast(1f)
+        val dScale = Config.dockScale.coerceIn(0f, 0.3f)
+        for (i in 0 until n) {
+            var b = lb.bottom[i] - scroll - bump
+            if (scrollMaxPx > 0f) {
+                val o = b - fullLimit
+                if (o > 0f) {
+                    b = if (dock < 1f) fullLimit else fullLimit + dock * (1f - exp(-o / (dock * 1.3f)))
+                    lb.scale[i] *= 1f - dScale * min(1f, o / ref)
+                }
+            }
+            lb.bottom[i] = b
+        }
+
         val bottoms = FloatArray(n)
         val scales = FloatArray(n)
         val opens = FloatArray(n)
@@ -2100,26 +2109,6 @@ class MainHook : IXposedHookLoadPackage {
         composeStack(la, lb, a, q, Config.stagger, Config.openStagger, origin, bottoms, scales, opens, finals)
 
         sv.alpha = if (soloMedia || a >= 0.999f) 1f else (a * 8f).coerceAtMost(1f)
-
-        val dock = if (scrollMaxPx > 0f) min(Config.dockDp * d, scrollMaxPx - scroll) else 0f
-        val fullLimit = limit - dock
-        val ref = (Config.dockRefDp * d).coerceAtLeast(1f)
-        val dScale = Config.dockScale.coerceIn(0f, 0.3f)
-        for (i in 0 until n) {
-            var b = bottoms[i] - scrollVis - bump
-            var sc = scales[i]
-            if (q > 0f && scrollMaxPx > 0f) {
-                val o = b - fullLimit
-                if (o > 0f) {
-                    val nb = if (dock < 1f) fullLimit else fullLimit + dock * (1f - exp(-o / (dock * 1.3f)))
-                    val ns = sc * (1f - dScale * min(1f, o / ref))
-                    b += (nb - b) * q
-                    sc += (ns - sc) * q
-                }
-            }
-            bottoms[i] = b
-            scales[i] = sc
-        }
 
         // efek jelly selama animasi lepas-jari
         val animRunning = animator?.isRunning == true || soloAnim?.isRunning == true
