@@ -58,8 +58,6 @@ import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
 import java.lang.ref.WeakReference
-import java.text.SimpleDateFormat
-import java.util.Locale
 import java.util.Date
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -102,8 +100,6 @@ object Config {
     val jelly: Float get() = (prop("debug.ioslock.jelly").toFloatOrNull() ?: 1f).coerceIn(0f, 3f)
     // 1 = catat tiap frame (pre / cards / progress) ke logcat. Default mati supaya System UI tidak berat.
     val verbose: Boolean get() = prop("debug.ioslock.verbose") == "1"
-    // log diagnostik ke files/ioslock_diag.txt di System UI (matikan: setprop debug.ioslock.diag 0)
-    val diag: Boolean get() = prop("debug.ioslock.diag") != "0"
 
     // kartu non-baris di stack (mis. kartu record layar / flashlight milik sistem) ikut ditata sebagai kartu
     // (matikan: setprop debug.ioslock.extracards 0). extraclass = potongan nama class yang dipaksa dianggap kartu,
@@ -135,10 +131,20 @@ object Config {
     // Kalau pil nyala (pill 1), titik asal = pil itu sendiri (posisi dan ukurannya); originFrac dan openScale
     // di bawah hanya dipakai kalau pil dimatikan.
     // originFrac = tepi bawah titik asal itu (0..1 tinggi layar). openStagger = seberapa bergantian (0 = serentak, maks 0.8)
+    // v0.51: bawaan openStagger diturunkan 0.42 -> 0.16 supaya kartu depan tidak jauh mendahului kartu lain
+    // (sejak awal buka sudah terlihat seperti satu tumpukan).
     val originFrac: Float get() = prop("debug.ioslock.originfrac").toFloatOrNull() ?: 0.855f
-    val openStagger: Float get() = prop("debug.ioslock.openstagger").toFloatOrNull() ?: 0.42f
+    val openStagger: Float get() = prop("debug.ioslock.openstagger").toFloatOrNull() ?: 0.16f
     // skala awal kartu saat tumpukan dibuka (kecil, di garis asal), lalu membesar ke ukuran keadaan 2
     val openScale: Float get() = prop("debug.ioslock.openscale").toFloatOrNull() ?: 0.55f
+    // v0.51: isi kartu ikut TUMBUH saat dibuka dari kapsul: isi diskala seragam (tanpa gepeng) sehingga selalu muat
+    // di lebar kapsul yang sedang melebar, lalu membesar ke ukuran normal. Matikan (isi tetap penuh, hanya tertutup
+    // mask): setprop debug.ioslock.opengrow 0. openContentMin = skala isi terkecil (0.2..1) saat masih di pil.
+    val openGrow: Boolean get() = prop("debug.ioslock.opengrow") != "0"
+    val openContentMin: Float get() = prop("debug.ioslock.opencontentmin").toFloatOrNull() ?: 0.3f
+    // v0.51: selisih posisi kartu di belakang saat baru keluar dari pil (dp per kartu, maks 3 kartu), supaya sejak
+    // awal sudah terlihat bertumpuk. Mengecil ke 0 selagi kartu bergerak ke posisinya. 0 = mati.
+    val openDepthDp: Float get() = prop("debug.ioslock.opendepth").toFloatOrNull() ?: 6f
     // keadaan 2 -> 3: kartu ke-4 dan seterusnya tetap di posisi awal sampai kartu di depannya
     // mencapai lockAt (0..1 dari gerakan kartu itu). Makin kecil = makin cepat kartu berikutnya ikut bergerak.
     val lockAt: Float get() = prop("debug.ioslock.lockat").toFloatOrNull() ?: 0.5f
@@ -343,7 +349,6 @@ object Guard {
         }
         if (changed) writeState(st)
         XposedBridge.log("[IOSLock] guard: crashes=${crashes.size} safe=$safe noDim=$noDim noXosBlur=$noXosBlur")
-        Diag.write("guard: crashes=${crashes.size} safe=$safe noDim=$noDim noXosBlur=$noXosBlur")
     }
 
     private fun installHandler() {
@@ -378,26 +383,6 @@ object Guard {
     }
 }
 
-object Diag {
-    @Volatile private var file: File? = null
-    private val fmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
-
-    fun init(ctx: Context) {
-        if (file != null || !Config.diag) return
-        try { file = File(ctx.filesDir, "ioslock_diag.txt") } catch (_: Throwable) { }
-        write("=== sesi baru ${Date()} ===")
-    }
-
-    @Synchronized fun write(msg: String) {
-        if (!Config.diag) return
-        val f = file ?: return
-        try {
-            if (f.isFile && f.length() > 300_000L) f.writeText(f.readText().takeLast(150_000))
-            f.appendText("[" + fmt.format(Date()) + "] " + msg + "\n")
-        } catch (_: Throwable) { }
-    }
-}
-
 class MainHook : IXposedHookLoadPackage {
 
     companion object {
@@ -415,6 +400,8 @@ class MainHook : IXposedHookLoadPackage {
     // kata kunci notifikasi yang BUKAN media player (record layar, screenshot, dll.)
     private val recordHints = listOf("record", "screenrec", "capture")
 
+    // lazy: objek MainHook dibuat LSPosed saat proses di-fork dari zygote, ketika main looper belum ada.
+    // Handler(Looper.getMainLooper()) langsung di field = NullPointerException dan class gagal dimuat.
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     @Volatile private var stackRef: WeakReference<View>? = null
@@ -630,7 +617,7 @@ class MainHook : IXposedHookLoadPackage {
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
         val cl = lpparam.classLoader
-        log("v0.50 loaded into SystemUI")
+        log("v0.51 loaded into SystemUI")
 
         val clockHelper = "com.transsion.keyguard.clock.KeyguardClockHelper"
         val clockInteractor = "com.transsion.keyguard.clock.domain.interactor.KeyguardClockInteractor"
@@ -693,11 +680,7 @@ class MainHook : IXposedHookLoadPackage {
         // Pengaman crash System UI (lihat object Guard): dipasang sedini mungkin
         hook(cl, "android.app.Application", "onCreate", after = { p ->
             val app = p.thisObject as? Context
-            if (app != null && app.packageName == "com.android.systemui") {
-                Guard.init(app)
-                Diag.init(app)
-                log("onCreate systemui, diag aktif")
-            }
+            if (app != null && app.packageName == "com.android.systemui") Guard.init(app)
         })
 
         // Listener pre-draw kita harus jalan PALING AKHIR. Tiap ada listener baru di ViewTreeObserver stack
@@ -745,7 +728,6 @@ class MainHook : IXposedHookLoadPackage {
 
         // State status bar: hanya ambil alih saat KEYGUARD (bukan shade / QS di lockscreen)
         hook(cl, stateCtl, "setState", after = { p ->
-            diagSnap(stackRef?.get(), "barState")
             val s = p.args.getOrNull(0) as? Int ?: return@hook
             if (s == 1 && barState != 1) {
                 animator?.cancel()
@@ -954,6 +936,26 @@ class MainHook : IXposedHookLoadPackage {
         return Config.splitMedia && mediaAvailable
     }
 
+    // Apakah kedua halaman pil (jumlah <-> media) tersedia SEKARANG. Dihitung langsung dari stack, tidak hanya dari
+    // lastCount / mediaAvailable yang bisa basi sesaat setelah mode media (2B) ditutup, supaya geser pil tidak
+    // ditolak gara-gara nilai lama.
+    private fun pagesAvailable(): Boolean {
+        if (mediaAvailable && lastCount > 0) return true
+        val g = stackRef?.get() as? ViewGroup ?: return false
+        return try {
+            val mr = refreshMedia(g)
+            if (mr == null) {
+                false
+            } else {
+                val c = notifCount(g, if (Config.splitMedia) mr else null)
+                if (c > 0) lastCount = c
+                c > 0
+            }
+        } catch (t: Throwable) {
+            false
+        }
+    }
+
     // kartu sungguhan di stack: baris notifikasi, ATAU kartu non-baris milik sistem (record layar, flashlight, dll.)
     // yang terlihat berisi teks (lihat isExtraCard). Dulu semua anak stack yang bukan footer/header lolos, jadi
     // TrNotificationShelf, HighPriorityNotificationContainer dan MediaContainerView ikut dihitung sebagai kartu
@@ -990,18 +992,6 @@ class MainHook : IXposedHookLoadPackage {
         extraCache[c] = longArrayOf(now, if (ok) 1L else 0L)
         if (ok) once("extra:$n") { log("extra card: $n ${c.width}x${c.height} kids=${g.childCount}") }
         return ok
-    }
-
-    // jumlah kartu di dalam kartu non-baris (kalau kontainernya membungkus beberapa kartu sistem sekaligus)
-    private fun extraKids(c: View): Int {
-        val g = c as? ViewGroup ?: return 1
-        val d = c.resources.displayMetrics.density
-        var k = 0
-        for (i in 0 until g.childCount) {
-            val x = g.getChildAt(i)
-            if (x.visibility == View.VISIBLE && x.height >= 36f * d && x.width >= c.width * 0.6f) k++
-        }
-        return max(1, k)
     }
 
     // view yang masih hidup di layout (tidak GONE, punya ukuran). Dipakai juga untuk pencarian media.
@@ -1097,7 +1087,11 @@ class MainHook : IXposedHookLoadPackage {
         return ok && isReal(c)
     }
 
-    // jumlah notifikasi: semua kartu (termasuk kartu senter); grup dihitung per anak.
+    // jumlah notifikasi: grup dihitung per anak (baris grup = jumlah anaknya), SETIAP kartu lain = 1.
+    // v0.51: kartu non-baris milik sistem (record layar, flashlight, dll.) selalu dihitung 1. Dulu dihitung dari
+    // jumlah anak view di dalamnya (extraKids), dan wadah yang berlapis (latar + isi + overlay) terbaca 3 kartu,
+    // sehingga angka "N Notifications" naik 3 untuk satu notifikasi sistem. Tata letak juga memperlakukan wadah itu
+    // sebagai satu kartu, jadi hitungannya sekarang sama dengan yang tampil.
     // skip = kartu media player yang dipisah dari notification center (tidak ikut dihitung)
     private fun notifCount(g: ViewGroup, skip: View? = null): Int {
         var n = 0
@@ -1106,13 +1100,10 @@ class MainHook : IXposedHookLoadPackage {
             if (c === skip) continue
             if (isLaidOut(c)) {
                 var k = 0
-                val cn = c.javaClass.name
-                if (cn.contains("ExpandableNotificationRow")) {
+                if (c.javaClass.name.contains("ExpandableNotificationRow")) {
                     try {
                         k = (XposedHelpers.callMethod(c, "getNumberOfNotificationChildren") as? Int) ?: 0
                     } catch (t: Throwable) { }
-                } else if (!cn.contains("ExpandableNotif") && !cn.contains("NotificationRow")) {
-                    k = extraKids(c)
                 }
                 n += if (k > 0) k else 1
             }
@@ -1371,13 +1362,18 @@ class MainHook : IXposedHookLoadPackage {
             val dx = ev.rawX - downX
             val dy = ev.rawY - downY
             val slop = ViewConfiguration.get(root.context).scaledTouchSlop
-            if (abs(dx) > slop && abs(dx) > abs(dy) * 1.1f && lastCount > 0 && mediaAvailable) {
-                cancelNativeTouch(p)
-                pillTaken = true
-                animator?.cancel()
-                pillMediaAnim?.cancel()
-                scrollAnimator?.cancel()
-                log("pil: slide mini media")
+            if (abs(dx) > slop && abs(dx) > abs(dy) * 1.1f) {
+                if (pagesAvailable()) {
+                    cancelNativeTouch(p)
+                    pillTaken = true
+                    animator?.cancel()
+                    pillMediaAnim?.cancel()
+                    scrollAnimator?.cancel()
+                    log("pil: slide mini media")
+                } else {
+                    // jejak untuk diagnosa kalau geser pil ditolak (logcat | grep IOSLock | grep pilSwipe)
+                    logT("pilSwipe", "ditolak: count=$lastCount media=$mediaAvailable solo=$soloMedia p=$progress", discrete = true)
+                }
             } else if (abs(dy) > slop && abs(dy) > abs(dx) * 1.2f) {
                 pillTouch = false   // swipe vertikal: biarkan gestur notifikasi
             }
@@ -1394,7 +1390,24 @@ class MainHook : IXposedHookLoadPackage {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     pillTaken = false
                     pillTouch = false
-                    snapPillMedia(if (pillMediaT >= 0.35f) 1f else 0f)
+                    val vx = velocityTracker?.let {
+                        it.computeCurrentVelocity(1000)
+                        it.xVelocity
+                    } ?: 0f
+                    velocityTracker?.recycle()
+                    velocityTracker = null
+                    // v0.51: ambang simetris (A -> B dan B -> A sama-sama cukup ~28% lebar) dan lemparan jari ikut
+                    // menentukan. Dulu B -> A butuh ~65% lebar (ambang 0.35 dari ujung B), jadi geser pendek
+                    // selalu memantul kembali ke media.
+                    val fl = 450f * d
+                    val t = pillMediaT
+                    val target = when {
+                        vx < -fl -> 1f
+                        vx > fl -> 0f
+                        pillStartT >= 0.5f -> if (t <= 0.72f) 0f else 1f
+                        else -> if (t >= 0.28f) 1f else 0f
+                    }
+                    snapPillMedia(target)
                 }
             }
             p.result = true
@@ -1544,14 +1557,21 @@ class MainHook : IXposedHookLoadPackage {
             }
             settleIfMid()
             if (soloMedia && progress <= 0.02f && animator?.isRunning != true && soloAnim?.isRunning != true) {
-                soloMedia = false
-                soloCardRef = null
-                soloOpenT = 0f
+                clearSolo()
                 applyState()
             }
         } catch (t: Throwable) {
             once("watchdogFail") { log("watchdog gagal: $t") }
         }
+    }
+
+    // keluar dari mode media saja: semua penanda mode media dibersihkan sekaligus
+    private fun clearSolo() {
+        soloMedia = false
+        soloCardRef = null
+        soloOpenT = 0f
+        soloMissAt = 0L
+        soloBlock = false
     }
 
     // Tidak ada animasi dan tidak ada jari, tetapi progress / halaman pil masih di tengah: tempel ke keadaan terdekat
@@ -1675,9 +1695,11 @@ class MainHook : IXposedHookLoadPackage {
                 stopJelly()
                 progress = target
                 if (target <= 0.01f) {
-                    soloMedia = false
-                    soloCardRef = null
-                    soloOpenT = 0f
+                    // v0.51: seluruh penanda mode media dibersihkan, dan halaman pil yang masih bergerak diselesaikan,
+                    // supaya pil media bisa langsung digeser lagi ke pil jumlah setelah media player ditutup.
+                    if (soloMedia) log("solo media OFF")
+                    clearSolo()
+                    finishPillAnim()
                 }
                 applyState()
             }
@@ -1731,28 +1753,11 @@ class MainHook : IXposedHookLoadPackage {
 
     // ---- penerapan efek ----
 
-    private var lastDiagSnap = 0L
-    private fun diagSnap(sv: View?, why: String) {
-        if (!Config.diag) return
-        val now = SystemClock.uptimeMillis()
-        if (why == "periodik" && now - lastDiagSnap < 2000L) return
-        lastDiagSnap = now
-        val ctx = sv?.context
-        Diag.write("SNAP $why gesture=${Config.gesture} safe=${Guard.safe} noDim=${Guard.noDim} " +
-            "barState=$barState locked=${ctx?.let { isLocked(it) }} applied=$applied " +
-            "progress=${"%.2f".format(progress)} stackRef=${sv != null} attached=${sv?.isAttachedToWindow} " +
-            "kids=${(sv as? ViewGroup)?.childCount} lastCardN=$lastCardN lastCount=$lastCount " +
-            "media=$mediaAvailable pill=${pill != null} aod=$aod screenOff=$screenOff " +
-            "bouncer=$bouncerHook splitMedia=${Config.splitMedia}")
-    }
-
     private fun applyState() {
         try {
             val sv = stackRef?.get()
             val ctx = sv?.context
             if (ctx != null) Guard.init(ctx)
-            if (ctx != null) Diag.init(ctx)
-            diagSnap(sv, "periodik")
             val locked = ctx != null && isLocked(ctx)
             val onKeyguard = locked && onKeyguardState()
             if (!Config.gesture || !onKeyguard) {
@@ -2085,15 +2090,19 @@ class MainHook : IXposedHookLoadPackage {
     // berubah mulus; radius dibatasi setengah sisi terpendek supaya tetap kapsul di awal.
     // Cairan: tinggi tumbuh lebih dulu (ease-out), lebar menyusul (smoothstep), jadi bentuknya seperti tetesan
     // yang memanjang lalu melebar, dan tidak lama bertahan sebagai garis tipis selebar kartu.
-    private fun applyMorph(card: View, pillW: Float, pillH: Float, s: Float, ea: Float, real: Float) {
+    // v0.51: sBase = skala kartu di keadaan 2, u = skala yang sedang dipakai (u <= sBase selama isi tumbuh dari
+    // kapsul, lihat openGrow di applyStack). Lebar kapsul di LAYAR tetap pil -> kartu penuh (pillW + (w * sBase - pillW) * tw);
+    // kalau isi sudah diskala supaya pas di lebar itu (u = lebar kapsul / w), seluruh lebar isi terlihat dan hanya
+    // tinggi + sudut yang terbuka, jadi isi tidak lagi tampak "dimasker" dalam ukuran penuh.
+    private fun applyMorph(card: View, pillW: Float, pillH: Float, sBase: Float, u: Float, ea: Float, real: Float) {
         val w = card.width.toFloat()
-        if (w < 2f || real < 2f || s < 0.05f) return
+        if (w < 2f || real < 2f || u < 0.05f) return
         val e = ea.coerceIn(0f, 1f)
         val tw = e * e * (3f - 2f * e)
         val th = 1f - (1f - e) * (1f - e) * (1f - e)
-        val pwL = min(pillW / s, w)
-        val phL = min(pillH / s, real)
-        val cw = pwL + (w - pwL) * tw
+        val swc = pillW + (w * sBase - pillW) * tw
+        val cw = min(w, swc / u)
+        val phL = min(pillH / u, real)
         val ch = phL + (real - phL) * th
         val left = (w - cw) / 2f
         val top = (real - ch) / 2f
@@ -2216,10 +2225,7 @@ class MainHook : IXposedHookLoadPackage {
                     mainHandler.postDelayed({ applyState() }, 520L)
                 }
                 if (nowS - soloMissAt > 450L) {
-                    soloMissAt = 0L
-                    soloMedia = false
-                    soloCardRef = null
-                    soloOpenT = 0f
+                    clearSolo()
                     soloAnim?.cancel()
                     animator?.cancel()
                     progress = 0f
@@ -2401,20 +2407,35 @@ class MainHook : IXposedHookLoadPackage {
             // pusat alami memakai tinggi NYATA, pivot juga, supaya skala tidak meleset
             val naturalCenter = loc[1] + baseY + real / 2f
 
-            // animasi buka (ea 0..1). Mode morph (pil nyala): kartu TIDAK diskala gepeng dari ukuran pil; skalanya
-            // tetap s (isi tidak terdistorsi), dan yang tumbuh adalah area potong berbentuk kapsul seukuran pil yang
-            // melebar sampai seukuran kartu sambil sudutnya kembali ke bentuk semula (lihat applyMorph), jadi terlihat
+            // animasi buka (ea 0..1). Mode morph (pil nyala): area potong berbentuk kapsul seukuran pil yang melebar
+            // sampai seukuran kartu sambil sudutnya kembali ke bentuk semula (lihat applyMorph), jadi terlihat
             // seolah pilnya yang berubah menjadi notifikasi. Pusat kartu bergerak dari pusat pil ke posisinya.
+            // v0.51: (1) ISI kartu ikut tumbuh: diskala seragam (cs, tanpa gepeng) sehingga lebar isi selalu pas dengan
+            // lebar kapsul yang sedang melebar, lalu membesar ke ukuran normal (matikan: debug.ioslock.opengrow 0).
+            // (2) kartu di belakang berangkat sedikit lebih rendah (openDepthDp) lalu naik ke posisinya, jadi sejak awal
+            // buka sudah terlihat seperti tumpukan, dan kartu depan tidak jauh mendahului (openStagger lebih kecil).
             // Mode lama (pil mati): skala non-seragam dari openScale.
             val ea = opens[i]
             val morphing = Config.morph && toPill && ea < 0.999f
             val bsx: Float
             val bsy: Float
             val center: Float
+            var cs = 1f
             if (morphing) {
-                bsx = s
-                bsy = s
-                center = pillCY + ((finals[i] - h * s / 2f) - pillCY) * ea
+                if (Config.openGrow) {
+                    val cwFull = card.width * s
+                    if (cwFull > 2f) {
+                        val e0 = ea.coerceIn(0f, 1f)
+                        val tw = e0 * e0 * (3f - 2f * e0)
+                        // lebar kapsul di layar (pil -> kartu penuh) dibagi lebar kartu penuh = skala isi agar pas
+                        val fit = (pg[2] + (cwFull - pg[2]) * tw) / cwFull
+                        cs = fit.coerceIn(Config.openContentMin.coerceIn(0.2f, 1f), 1f)
+                    }
+                }
+                bsx = s * cs
+                bsy = s * cs
+                val depth = min(i, 3) * Config.openDepthDp * d * (1f - ea)
+                center = pillCY + ((finals[i] - h * s / 2f) - pillCY) * ea + depth
             } else {
                 val sx0 = if (toPill) (pg[2] / card.width.toFloat()).coerceIn(0.05f, 1f) else openScale
                 val sy0 = if (toPill) (pg[3] / real).coerceIn(0.05f, 1f) else openScale
@@ -2453,7 +2474,7 @@ class MainHook : IXposedHookLoadPackage {
             card.translationZ = wz
             card.scaleX = sx
             card.scaleY = sy
-            if (morphing) applyMorph(card, pg[2], pg[3], s, ea, real) else clearMorph(card)
+            if (morphing) applyMorph(card, pg[2], pg[3], s, s * cs, ea, real) else clearMorph(card)
 
             // potong bagian atas kartu yang ter-scroll melewati garis atas daftar; fade-nya digambar oleh mask.
             // bawah kartu dipotong di tinggi stabil kalau tinggi yang digambar sesaat melonjak (anti flick)
@@ -4043,6 +4064,5 @@ class MainHook : IXposedHookLoadPackage {
     private fun log(msg: String) {
         XposedBridge.log("$tag $msg")
         android.util.Log.i("IOSLock", msg)
-        Diag.write(msg)
     }
 }
