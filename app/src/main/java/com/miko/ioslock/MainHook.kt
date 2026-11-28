@@ -2212,7 +2212,7 @@ class MainHook : IXposedHookLoadPackage {
             1 -> smooth01(e1 / 0.5f)
             else -> {
                 val from = Config.openFadeFrom.coerceIn(0f, 0.98f)
-                smooth01((min(e0, e1) - from) / (1f - from))
+                smooth01((opens[i] - from) / (1f - from))
             }
         }
     }
