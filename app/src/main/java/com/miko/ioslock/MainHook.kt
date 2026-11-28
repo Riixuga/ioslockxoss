@@ -145,6 +145,12 @@ object Config {
     // v0.51: selisih posisi kartu di belakang saat baru keluar dari pil (dp per kartu, maks 3 kartu), supaya sejak
     // awal sudah terlihat bertumpuk. Mengecil ke 0 selagi kartu bergerak ke posisinya. 0 = mati.
     val openDepthDp: Float get() = prop("debug.ioslock.opendepth").toFloatOrNull() ?: 6f
+    // v0.52: kartu muncul bertahap (fade in) saat Notification Center baru dibuka: kartu 1 dan 2 memudar masuk sesuai
+    // kemajuan buka masing-masing, sedangkan tumpukan di belakangnya (kartu 3 dst.) tetap transparan penuh sampai
+    // kartu 1 dan 2 hampir terbuka penuh (openFadeFrom = kemajuan buka 0..1 saat tumpukan mulai memudar masuk,
+    // makin dekat 1 makin lambat munculnya). Berlaku juga terbalik saat menutup. Matikan: setprop debug.ioslock.openfade 0
+    val openFade: Boolean get() = prop("debug.ioslock.openfade") != "0"
+    val openFadeFrom: Float get() = prop("debug.ioslock.openfadefrom").toFloatOrNull() ?: 0.8f
     // keadaan 2 -> 3: kartu ke-4 dan seterusnya tetap di posisi awal sampai kartu di depannya
     // mencapai lockAt (0..1 dari gerakan kartu itu). Makin kecil = makin cepat kartu berikutnya ikut bergerak.
     val lockAt: Float get() = prop("debug.ioslock.lockat").toFloatOrNull() ?: 0.5f
@@ -574,6 +580,9 @@ class MainHook : IXposedHookLoadPackage {
     // kartu non-baris (record layar / flashlight milik sistem): hasil deteksi disimpan 250 ms [waktu, 0/1]
     private val extraCache = WeakHashMap<View, LongArray>()
 
+    // fade in kartu saat dock dibuka: [alpha asli dari sistem, alpha terakhir yang kita pasang, 1 = kita yang menyembunyikan (INVISIBLE)]
+    private val fadeState = WeakHashMap<View, FloatArray>()
+
     // scroll daftar di keadaan 3 (px) dan slider di tepi kanan
     @Volatile private var scrollY = 0f
     @Volatile private var scrollMaxPx = 0f
@@ -617,7 +626,7 @@ class MainHook : IXposedHookLoadPackage {
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
         val cl = lpparam.classLoader
-        log("v0.51 loaded into SystemUI")
+        log("v0.52 loaded into SystemUI")
 
         val clockHelper = "com.transsion.keyguard.clock.KeyguardClockHelper"
         val clockInteractor = "com.transsion.keyguard.clock.domain.interactor.KeyguardClockInteractor"
@@ -731,6 +740,10 @@ class MainHook : IXposedHookLoadPackage {
             val s = p.args.getOrNull(0) as? Int ?: return@hook
             if (s == 1 && barState != 1) {
                 animator?.cancel()
+                // progress direset, jadi mode media (2B) juga harus ikut dibersihkan; kalau tidak, mode media
+                // tertinggal tanpa progress dan menelan geser horizontal pil
+                soloAnim?.cancel()
+                clearSolo()
                 progress = 0f
                 scrollY = 0f
                 bouncerHook = false
@@ -1073,7 +1086,7 @@ class MainHook : IXposedHookLoadPackage {
         // ambang lama (56dp) membuat semua kartu gugur serentak (n=8 -> n=0 -> n=8 = flick).
         // Kartu non-baris (record / flashlight) lebih pendek dari baris notifikasi, ambangnya 36dp.
         if (c.height < (if (rowLike) 56f else 36f) * dp && !grace && !managed) return false
-        return c.alpha > 0.05f || swiped || grace || managed
+        return sysAlpha(c) > 0.05f || swiped || grace || managed
     }
 
     // kartu yang ikut dihitung dan ikut ditata. INVISIBLE sengaja ikut: kartu di luar batas jumlah
@@ -1125,7 +1138,9 @@ class MainHook : IXposedHookLoadPackage {
             val c = g.getChildAt(i)
             if (c === skip) continue
             if (!isLaidOut(c)) continue
-            if (c.visibility == View.VISIBLE) {
+            // kartu yang sengaja kita sembunyikan (fade in belum sampai giliran) tetap kartu yang ditata
+            val ours = fadeState[c]?.let { it[2] == 1f } == true
+            if (c.visibility == View.VISIBLE || ours) {
                 shown.add(Pair(c, baseOfY(c)))
                 if (Config.stable) seenAt[c] = now
             } else if (unlimit && abs(c.translationX) < 0.5f) {
@@ -1282,6 +1297,20 @@ class MainHook : IXposedHookLoadPackage {
             return
         }
 
+        // v0.52: media player sedang menutup lalu pil disentuh: selesaikan penutupan seketika (dulu animasi dibatalkan
+        // di tengah jalan, mode media tertinggal, dan geser horizontal pil ditelan sehingga tidak bisa kembali ke
+        // pil notifikasi)
+        if (a == MotionEvent.ACTION_DOWN && soloMedia && animator?.isRunning == true &&
+            lastSnapTarget in 0f..0.01f && progress < 0.5f) {
+            animator?.cancel()
+            soloAnim?.cancel()
+            stopJelly()
+            progress = 0f
+            clearSolo()
+            applyState()
+            log("solo media: penutupan diselesaikan karena pil disentuh")
+        }
+
         // mode media (B): kartu media player tidak bisa dihapus. Geser horizontal ditelan (dan sistem dibatalkan),
         // ketukan kontrol media tetap jalan; geser vertikal untuk menutup dock tetap jalan.
         if (soloMedia) {
@@ -1349,6 +1378,10 @@ class MainHook : IXposedHookLoadPackage {
                     pillStartT = pillMediaT
                     pillDownAt = SystemClock.uptimeMillis()
                 }
+            }
+            // jejak diagnosa kalau pil disentuh tapi tidak bereaksi (logcat | grep IOSLock | grep pilDown)
+            if (inRect) {
+                logT("pilDown", "tracking=$tracking pillTouch=$pillTouch solo=$soloMedia p=${"%.2f".format(progress)} media=$mediaAvailable count=$lastCount t=${"%.2f".format(pillMediaT)}", discrete = true)
             }
             return
         }
@@ -1768,6 +1801,13 @@ class MainHook : IXposedHookLoadPackage {
             }
             applied = true
             Guard.engaged()
+            // mode media (2B) tanpa jari, tanpa animasi, dan progress 0 tidak pernah sah: itu sisa yang menelan geser
+            // horizontal pil. Bersihkan tiap frame supaya tidak perlu menunggu watchdog (yang tidak jalan selama
+            // pengguna terus menyentuh layar).
+            if (soloMedia && !taken && progress <= 0.02f && animator?.isRunning != true && soloAnim?.isRunning != true) {
+                log("solo media: sisa mode media dibersihkan")
+                clearSolo()
+            }
             if (ctx != null) {
                 ensureReceiver(ctx)
                 ensureGear(ctx)
@@ -2155,6 +2195,76 @@ class MainHook : IXposedHookLoadPackage {
         drawVto = WeakReference(vto)
     }
 
+    private fun smooth01(x: Float): Float {
+        val t = x.coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+
+    // Kemunculan bertahap kartu ke-i saat dock dibuka (a < 1), 0 = transparan penuh, 1 = tampil penuh.
+    // Kartu 1 dan 2 memudar masuk sesuai kemajuan buka masing-masing; kartu 3 dst. (tumpukan di belakangnya) tetap
+    // transparan sampai KEDUANYA hampir terbuka penuh (openFadeFrom), baru memudar masuk. Mode media saja tidak ikut.
+    private fun openFadeOf(i: Int, n: Int, a: Float, opens: FloatArray): Float {
+        if (!Config.openFade || soloMedia || a >= 0.999f || n <= 0) return 1f
+        val e0 = opens[0]
+        val e1 = if (n > 1) opens[1] else e0
+        return when (i) {
+            0 -> smooth01(e0 / 0.3f)
+            1 -> smooth01(e1 / 0.45f)
+            else -> {
+                val from = Config.openFadeFrom.coerceIn(0.3f, 0.98f)
+                smooth01((min(e0, e1) - from) / (1f - from))
+            }
+        }
+    }
+
+    // alpha kartu menurut sistem (bukan alpha yang kita pasang untuk fade in), dipakai isReal supaya kartu yang
+    // sedang transparan karena fade in tidak dianggap hilang
+    private fun sysAlpha(c: View): Float {
+        val st = fadeState[c]
+        return if (st != null && abs(c.alpha - st[1]) < 0.01f) st[0] else c.alpha
+    }
+
+    // f < 0.02: kartu disembunyikan (INVISIBLE, tiap frame, seperti kartu media) supaya blur latar kartu yang tidak ikut
+    // memudar bersama alpha pun tidak tampak; 0.02..1: alpha = alpha asli * f; 1: dipulihkan.
+    private fun applyCardFade(card: View, f: Float) {
+        val existing = fadeState[card]
+        if (f >= 0.999f) {
+            if (existing != null) restoreFade(card, existing)
+            return
+        }
+        val st: FloatArray
+        if (existing == null) {
+            st = floatArrayOf(if (card.alpha < 0.05f) 1f else card.alpha, card.alpha, 0f)
+            fadeState[card] = st
+        } else {
+            st = existing
+            if (abs(card.alpha - st[1]) > 0.01f) {
+                // sistem mengubah alpha kartu: ingat nilai barunya sebagai alpha asli
+                st[0] = if (card.alpha < 0.05f) 1f else card.alpha
+            }
+        }
+        if (f < 0.02f) {
+            st[2] = 1f
+            card.alpha = st[0]
+            st[1] = card.alpha
+            if (card.visibility != View.INVISIBLE) card.visibility = View.INVISIBLE
+        } else {
+            if (st[2] == 1f) {
+                st[2] = 0f
+                card.visibility = View.VISIBLE
+            }
+            val v = st[0] * f
+            card.alpha = v
+            st[1] = v
+        }
+    }
+
+    private fun restoreFade(card: View, st: FloatArray) {
+        if (st[2] == 1f && card.visibility == View.INVISIBLE) card.visibility = View.VISIBLE
+        if (abs(card.alpha - st[1]) < 0.01f) card.alpha = st[0]
+        fadeState.remove(card)
+    }
+
     // a: 0..1 animasi buka tumpukan: semua kartu keluar bergantian dari pil "N Notifications" sambil
     //    membesar dari ukuran pil ke ukuran keadaan 2 (dan sebaliknya, mengecil masuk ke pil saat ditutup).
     //    Pilnya sendiri hanya membesar sedikit + naik sedikit lalu memudar (lihat updatePill).
@@ -2177,8 +2287,6 @@ class MainHook : IXposedHookLoadPackage {
         val q = qIn.coerceIn(0f, 1f)
         val dm = sv.resources.displayMetrics
         val d = dm.density
-        // stack tetap opaque selama mengecil, baru memudar di ujung animasi
-        sv.alpha = (a * 8f).coerceAtMost(1f)
         // saat tersembunyi, stack tidak boleh menerima sentuhan
         sv.visibility = if (a < 0.02f) View.INVISIBLE else View.VISIBLE
         // status dock terlihat / terbuka penuh (dipakai untuk mengunci urutan dan menjaga kartu yang sedang dikelola)
@@ -2279,6 +2387,7 @@ class MainHook : IXposedHookLoadPackage {
         val count = notifCount(g, if (split) mediaRow else null)
 
         if (n == 0) {
+            sv.alpha = (a * 8f).coerceAtMost(1f)
             scrollMaxPx = 0f
             scrollY = 0f
             updateLabels(sv, a, targetTop, count)
@@ -2359,6 +2468,17 @@ class MainHook : IXposedHookLoadPackage {
         val opens = FloatArray(n)
         val finals = FloatArray(n)
         composeStack(la, lb, a, q, Config.stagger, Config.openStagger, origin, bottoms, scales, opens, finals)
+
+        // fade-in bertahap: stack di belakang tetap transparan sampai kartu 1 dan 2 hampir terbuka
+        // (sejalan openFadeFrom). Saat menutup, alpha ikut turun seiring a.
+        val fromF = Config.openFadeFrom.coerceIn(0.3f, 0.98f)
+        val e0 = opens[0]
+        val e1 = if (n > 1) opens[1] else e0
+        sv.alpha = when {
+            soloMedia || a >= 0.999f -> 1f
+            !Config.openFade -> (a * 8f).coerceAtMost(1f)
+            else -> smooth01((min(e0, e1) - fromF) / (1f - fromF))
+        }
 
         // gulir + "dock": kartu yang melewati batas bawah tetap kecil dan menumpuk setebal dock.
         // Makin dekat ujung gulir, dock makin tipis, sehingga di ujung kartu terakhir tampil penuh di batas bawah.
@@ -2475,6 +2595,7 @@ class MainHook : IXposedHookLoadPackage {
             card.scaleX = sx
             card.scaleY = sy
             if (morphing) applyMorph(card, pg[2], pg[3], s, s * cs, ea, real) else clearMorph(card)
+            applyCardFade(card, openFadeOf(i, n, a, opens))
 
             // potong bagian atas kartu yang ter-scroll melewati garis atas daftar; fade-nya digambar oleh mask.
             // bawah kartu dipotong di tinggi stabil kalau tinggi yang digambar sesaat melonjak (anti flick)
@@ -3246,6 +3367,8 @@ class MainHook : IXposedHookLoadPackage {
             alpha = 1f
             scaleX = 1f
             scaleY = 1f
+            // tidak perlu memutus jadwal gambar ulang: onDraw berhenti menjadwalkan
+            // sendiri begitu mediaT = 0 atau visibility bukan VISIBLE
         }
 
         // onDraw tidak boleh melempar exception (di System UI itu = crash): semua dibungkus
@@ -3256,6 +3379,10 @@ class MainHook : IXposedHookLoadPackage {
             } catch (_: Throwable) {
             } finally {
                 try { canvas.restoreToCount(sc) } catch (_: Throwable) { }
+            }
+            // satu-satunya sumber animasi (equalizer + marquee): hanya selagi halaman media tampil
+            if (mediaT > 0.01f && visibility == View.VISIBLE && isAttachedToWindow) {
+                postInvalidateOnAnimation()
             }
         }
 
@@ -3271,7 +3398,6 @@ class MainHook : IXposedHookLoadPackage {
             }
             val mt = mediaT.coerceIn(0f, 1f)
             if (mt > 0.01f) {
-                // isi tetap seukuran pil diam, di tengah pil yang membesar sedikit
                 val cw = if (contentW > 1f) min(contentW, w) else w
                 val ch = if (contentH > 1f) min(contentH, h) else h
                 canvas.save()
@@ -3365,7 +3491,6 @@ class MainHook : IXposedHookLoadPackage {
             canvas.drawText(s, x - off, y, p)
             canvas.restore()
             p.alpha = old
-            postInvalidateOnAnimation()
         }
 
         // border kaca: tepi atas terang memudar ke bawah + kilau tipis di dalam
@@ -3734,6 +3859,10 @@ class MainHook : IXposedHookLoadPackage {
         hiddenMediaRef?.get()?.let { if (it.visibility == View.INVISIBLE) it.visibility = View.VISIBLE }
         hiddenMediaRef = null
         for (c in morphs.keys.toList()) clearMorph(c)
+        for (c in fadeState.keys.toList()) {
+            val st = fadeState[c] ?: continue
+            restoreFade(c, st)
+        }
         // kembalikan SEMUA kartu yang pernah kita ubah, bukan hanya anak stack yang sedang dipegang: kalau stack
         // yang dipegang berbeda dari yang tadi ditata, kartu sisa tertinggal bergeser ke kiri di home screen
         for (c in rowState.keys.toList()) {
