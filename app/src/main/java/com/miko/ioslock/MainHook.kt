@@ -144,6 +144,8 @@ object Config {
     val openContentMin: Float get() = prop("debug.ioslock.opencontentmin").toFloatOrNull() ?: 0.3f
     // v0.51: selisih posisi kartu di belakang saat baru keluar dari pil (dp per kartu, maks 3 kartu), supaya sejak
     // awal sudah terlihat bertumpuk. Mengecil ke 0 selagi kartu bergerak ke posisinya. 0 = mati.
+    // kecepatan buka kartu 1 relatif terhadap progres buka (1 = sama dengan kartu lain, 2 = dua kali lebih cepat).
+    // Membuat kartu 1 muncul lebih awal, tanpa mengubah fade pil. Atur: setprop debug.ioslock.firstspeed 2
     val firstSpeed: Float get() = prop("debug.ioslock.firstspeed").toFloatOrNull() ?: 2f
     val openDepthDp: Float get() = prop("debug.ioslock.opendepth").toFloatOrNull() ?: 6f
     // v0.52: kartu muncul bertahap (fade in) saat Notification Center baru dibuka: kartu 1 dan 2 memudar masuk sesuai
@@ -151,7 +153,13 @@ object Config {
     // kartu 1 dan 2 hampir terbuka penuh (openFadeFrom = kemajuan buka 0..1 saat tumpukan mulai memudar masuk,
     // makin dekat 1 makin lambat munculnya). Berlaku juga terbalik saat menutup. Matikan: setprop debug.ioslock.openfade 0
     val openFade: Boolean get() = prop("debug.ioslock.openfade") != "0"
-    val openFadeFrom: Float get() = prop("debug.ioslock.openfadefrom").toFloatOrNull() ?: 0.8f
+    val openFadeFrom: Float get() = prop("debug.ioslock.openfadefrom").toFloatOrNull() ?: 0f
+    // v0.53: kartu depan (full2 kartu pertama) memudar masuk TERHUBUNG dengan pil: rentang a-nya sama dengan pil
+    // memudar keluar (pillFadeFrom..pillFadeTo), jadi saat pil menghilang kartu sudah tampil (crossfade, tanpa
+    // celah kosong). Bisa digeser terpisah dari pil: setprop debug.ioslock.cardfadefrom 0.1 / cardfadeto 0.45
+    // (makin kecil cardfadeto = kartu penuh lebih cepat). Kartu belakang (tumpukan) tetap bertahap lewat openFadeFrom.
+    val cardFadeFrom: Float get() = prop("debug.ioslock.cardfadefrom").toFloatOrNull() ?: pillFadeFrom
+    val cardFadeTo: Float get() = prop("debug.ioslock.cardfadeto").toFloatOrNull() ?: pillFadeTo
     // keadaan 2 -> 3: kartu ke-4 dan seterusnya tetap di posisi awal sampai kartu di depannya
     // mencapai lockAt (0..1 dari gerakan kartu itu). Makin kecil = makin cepat kartu berikutnya ikut bergerak.
     val lockAt: Float get() = prop("debug.ioslock.lockat").toFloatOrNull() ?: 0.5f
@@ -627,7 +635,7 @@ class MainHook : IXposedHookLoadPackage {
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
         val cl = lpparam.classLoader
-        log("v0.52 loaded into SystemUI")
+        log("v0.53 loaded into SystemUI")
 
         val clockHelper = "com.transsion.keyguard.clock.KeyguardClockHelper"
         val clockInteractor = "com.transsion.keyguard.clock.domain.interactor.KeyguardClockInteractor"
@@ -2082,7 +2090,10 @@ class MainHook : IXposedHookLoadPackage {
             }
         }
 
-                   for (i in 0 until n) {
+        for (i in 0 until n) outFinal[i] = outBottom[i]
+        for (i in 0 until n) outOpen[i] = 1f
+        if (a < 1f) {
+            for (i in 0 until n) {
                 val aI = if (i == 0) (a * Config.firstSpeed.coerceIn(1f, 5f)).coerceAtMost(1f) else a
                 val ea = openProgress(i, n, aI, openStagger)
                 outOpen[i] = ea
@@ -2199,21 +2210,24 @@ class MainHook : IXposedHookLoadPackage {
         return t * t * (3f - 2f * t)
     }
 
+    // v0.53: kemajuan fade-in kartu depan, TERHUBUNG dengan fade-out pil. Rentangnya sama dengan pillFade(a)
+    // (bawaan: a = pillFadeFrom..pillFadeTo), sehingga 1 - pillFade(a) == linkedFade(a): saat pil makin transparan,
+    // kartu makin tampil pada kecepatan yang sama. Berlaku juga terbalik saat menutup.
+    private fun linkedFade(a: Float): Float {
+        val from = Config.cardFadeFrom
+        val to = max(Config.cardFadeTo, from + 0.05f)
+        return ((a - from) / (to - from)).coerceIn(0f, 1f)
+    }
+
     // Kemunculan bertahap kartu ke-i saat dock dibuka (a < 1), 0 = transparan penuh, 1 = tampil penuh.
-    // Kartu 1 dan 2 memudar masuk sesuai kemajuan buka masing-masing; kartu 3 dst. (tumpukan di belakangnya) tetap
-    // transparan sampai KEDUANYA hampir terbuka penuh (openFadeFrom), baru memudar masuk. Mode media saja tidak ikut.
+    // v0.53: kartu depan (full2 kartu pertama, yang tampil penuh di keadaan 2) memudar masuk mengikuti pil
+    // (linkedFade), bukan menunggu kemajuan buka masing-masing. Kartu belakang (tumpukan) tetap bertahap sesuai
+    // kemajuan bukanya (openFadeFrom). Mode media saja tidak ikut.
     private fun openFadeOf(i: Int, n: Int, a: Float, opens: FloatArray): Float {
         if (!Config.openFade || soloMedia || a >= 0.999f || n <= 0) return 1f
-        val e0 = opens[0]
-        val e1 = if (n > 1) opens[1] else e0
-        return when (i) {
-            0 -> smooth01(e0 / 0.1f)
-            1 -> smooth01(e1 / 0.5f)
-            else -> {
-                val from = Config.openFadeFrom.coerceIn(0f, 0.98f)
-                smooth01((opens[i] - from) / (1f - from))
-            }
-        }
+        if (i < Config.full2.coerceAtLeast(2)) return linkedFade(a)
+        val from = Config.openFadeFrom.coerceIn(0f, 0.98f)
+        return smooth01((opens[i] - from) / (1f - from))
     }
 
     // alpha kartu menurut sistem (bukan alpha yang kita pasang untuk fade in), dipakai isReal supaya kartu yang
@@ -2468,16 +2482,10 @@ class MainHook : IXposedHookLoadPackage {
         val finals = FloatArray(n)
         composeStack(la, lb, a, q, Config.stagger, Config.openStagger, origin, bottoms, scales, opens, finals)
 
-        // fade-in bertahap: stack di belakang tetap transparan sampai kartu 1 dan 2 hampir terbuka
-        // (sejalan openFadeFrom). Saat menutup, alpha ikut turun seiring a.
-        val fromF = Config.openFadeFrom.coerceIn(0.3f, 0.98f)
-        val e0 = opens[0]
-        val e1 = if (n > 1) opens[1] else e0
-        sv.alpha = when {
-            soloMedia || a >= 0.999f -> 1f
-            !Config.openFade -> (a * 8f).coerceAtMost(1f)
-            else -> smooth01((min(e0, e1) - fromF) / (1f - fromF))
-        }
+        // v0.53: alpha container hanya naik cepat (penuh di a = 0.125). Dulu di sini ada kurva lambat yang
+        // dikalikan lagi dengan fade tiap kartu (applyCardFade) sehingga kartu baru terlihat jelas jauh setelah pil
+        // hilang. Sekarang fade-in diatur sepenuhnya per kartu lewat openFadeOf (terhubung dengan pil).
+        sv.alpha = if (soloMedia || a >= 0.999f) 1f else (a * 8f).coerceAtMost(1f)
 
         // gulir + "dock": kartu yang melewati batas bawah tetap kecil dan menumpuk setebal dock.
         // Makin dekat ujung gulir, dock makin tipis, sehingga di ujung kartu terakhir tampil penuh di batas bawah.
