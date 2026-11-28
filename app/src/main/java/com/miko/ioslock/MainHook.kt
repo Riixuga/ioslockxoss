@@ -73,10 +73,10 @@ class MainHook : IXposedHookLoadPackage {
         const val RESTART_ACTION = "com.miko.ioslock.RESTART_SYSTEMUI"
         const val RESET_UI_LABEL = "Reset UI"
 
-        // v0.57: karet pil. PILL_PULL_DP = jarak tarik (dp) sebelum karet mentok,
-        // PILL_PULL_STRETCH = besar peregangan pil (efek liquid) saat ditarik
-        const val PILL_PULL_DP = 44f
-        const val PILL_PULL_STRETCH = 0.10f
+        // v0.58: karet pil dibuat kecil (hanya geser sedikit) dan peregangannya lebih ringan
+        // PILL_PULL_DP = jarak tarik maksimum (dp), PILL_PULL_STRETCH = peregangan pil saat ditarik
+        const val PILL_PULL_DP = 10f
+        const val PILL_PULL_STRETCH = 0.06f
 
         // jenis geser karet pada pil
         const val RUBBER_NONE = 0
@@ -188,7 +188,7 @@ class MainHook : IXposedHookLoadPackage {
     private var pillGeo = FloatArray(4)
     private var lastCount = 0
 
-    // v0.57: karet pil. Geser pil (px, sudah dikaret) saat ditarik ke bawah atau melewati ujung halaman
+    // karet pil: geser pil (px, sudah dikaret) saat ditarik ke bawah atau melewati ujung halaman
     private var pillPullX = 0f
     private var pillPullY = 0f
     private var pillRubber = RUBBER_NONE
@@ -249,10 +249,10 @@ class MainHook : IXposedHookLoadPackage {
     private var lastTouchAt = 0L
     private val touchWatch = Runnable { watchdog() }
 
-    // v0.56/v0.57: dorongan karet di ujung daftar (px, + = didorong naik)
+    // karet di ujung daftar (px, + = didorong naik), dipakai efek pepat untuk daftar scrollable maupun tidak
     @Volatile private var overPx = 0f
     private var overAnim: ValueAnimator? = null
-    // v0.56: menutup sedang berjalan, pil akan diberi goyang cair saat muncul kembali
+    // menutup sedang berjalan, pil akan diberi goyang cair saat muncul kembali
     private var pillWobPending = false
 
     // efek jelly
@@ -308,7 +308,7 @@ class MainHook : IXposedHookLoadPackage {
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
         val cl = lpparam.classLoader
-        log("v0.57 loaded into SystemUI")
+        log("v0.58 loaded into SystemUI")
 
         val clockHelper = "com.transsion.keyguard.clock.KeyguardClockHelper"
         val clockInteractor = "com.transsion.keyguard.clock.domain.interactor.KeyguardClockInteractor"
@@ -1016,7 +1016,7 @@ class MainHook : IXposedHookLoadPackage {
 
         if (a == MotionEvent.ACTION_MOVE || a == MotionEvent.ACTION_UP) velocityTracker?.addMovement(ev)
 
-        // v0.57: tentukan jenis geser pada pil. Horizontal tanpa halaman lain = karet. Horizontal dengan dua
+        // tentukan jenis geser pada pil. Horizontal tanpa halaman lain = karet. Horizontal dengan dua
         // halaman = pindah halaman. Ke bawah (keadaan 1, tepat di pil) = karet.
         if (pillTouch && !pillTaken && pillRubber == RUBBER_NONE && a == MotionEvent.ACTION_MOVE) {
             val dx = ev.rawX - downX
@@ -1046,7 +1046,7 @@ class MainHook : IXposedHookLoadPackage {
             if (abs(dx) > 3f * d || abs(dy) > 3f * d) pillMoved = true
         }
 
-        // v0.57: karet pil (ditarik ke bawah atau horizontal tanpa halaman lain)
+        // karet pil (ditarik ke bawah atau horizontal tanpa halaman lain)
         if (pillRubber != RUBBER_NONE) {
             when (a) {
                 MotionEvent.ACTION_MOVE -> {
@@ -1144,8 +1144,8 @@ class MainHook : IXposedHookLoadPackage {
                     if (soloMedia) progress = progress.coerceAtMost(1f)
                     val rawS = (dist - l12) * d
                     scrollY = rawS.coerceIn(0f, scrollMaxPx)
-                    // v0.57: dorongan melewati ujung daftar (daftar tidak bisa digulir: seluruh dorongan;
-                    // bisa digulir: sisa setelah batas bawah) dipakai sebagai karet
+                    // dorongan melewati ujung daftar (daftar tidak bisa digulir: seluruh dorongan;
+                    // bisa digulir: sisa setelah batas bawah) dipakai sebagai karet pepat
                     val over = if (scrollMaxPx <= 2f) rawS else rawS - scrollMaxPx
                     overPx = if (Config.overBounce && !soloMedia && over > 0f) {
                         val maxO = (Config.overMaxDp * d).coerceAtLeast(1f)
@@ -1187,8 +1187,9 @@ class MainHook : IXposedHookLoadPackage {
                     }
                     if (target != progress || (soloMedia && target <= 0.01f)) snap(target)
                     // lepas jari saat karet di ujung daftar masih ditarik: pantul kembali dengan goyang cair
+                    // (sama untuk daftar yang bisa digulir maupun tidak)
                     if (Config.overBounce && !soloMedia && progress >= 1.97f) {
-                        val kick = if (scrollMaxPx <= 2f && fUp) (vUp / 6000f).coerceIn(0f, 1f) * Config.overMaxDp * d * 0.5f else 0f
+                        val kick = if (fUp) (vUp / 6000f).coerceIn(0f, 1f) * Config.overMaxDp * d * 0.5f else 0f
                         val from = max(overPx, kick)
                         if (from > 1f) springBackOver(from) else overPx = 0f
                     } else overPx = 0f
@@ -1401,7 +1402,7 @@ class MainHook : IXposedHookLoadPackage {
         an.start()
     }
 
-    // v0.56/v0.57: pantulan cair setelah karet daftar dilepas
+    // pantulan cair setelah karet daftar dilepas
     private fun springBackOver(from: Float) {
         overAnim?.cancel()
         val total = 1.1f
@@ -1466,7 +1467,7 @@ class MainHook : IXposedHookLoadPackage {
         an.start()
     }
 
-    // ---- karet pil (v0.57) ----
+    // ---- karet pil ----
 
     // tahanan makin besar makin pelan (1:1 di awal, mendatar ke maxV)
     private fun rubberSigned(x: Float, maxV: Float): Float {
@@ -1594,11 +1595,16 @@ class MainHook : IXposedHookLoadPackage {
 
     private fun powf(b: Float, e: Int): Float = Math.pow(b.toDouble(), e.toDouble()).toFloat()
 
+    // jarak kumulatif pita ke-m di bawah kartu penuh terakhir (tiap pita lebih tipis dari pita di depannya)
     private fun bandOffset(m: Int, peek: Float, decay: Float): Float {
         if (m <= 0) return 0f
         if (decay >= 0.999f) return m * peek
         return peek * (1f - powf(decay, m)) / (1f - decay)
     }
+
+    // tinggi total tumpukan belakang (dock keadaan 2): tiap kartu hanya mengintip sedikit di bawah kartu di depannya
+    private fun dockReserve(count: Int, peek: Float, decay: Float): Float =
+        if (count <= 0) 0f else bandOffset(count, peek, decay)
 
     private fun layoutState(
         baseYs: FloatArray, hs: FloatArray, top: Float, gap: Float,
@@ -1658,32 +1664,26 @@ class MainHook : IXposedHookLoadPackage {
         return out
     }
 
+    // kartu di belakang kartu penuh terakhir ditumpuk rapat: tiap kartu mengintip 'peek' lebih ke bawah
+    // dari kartu di depannya dan makin menyusut, tidak direntangkan sampai garis bawah (kartu ke-4 tidak tertinggal)
     private fun placeDock(
-        out: StateLayout, from: Int, baseBottom: Float, baseScale: Float, hs: FloatArray, gap: Float,
-        limit: Float, minDock: Float, ref: Float, dScale: Float
+        out: StateLayout, from: Int, baseBottom: Float, hs: FloatArray,
+        peek: Float, decay: Float, scaleStep: Float, limit: Float
     ) {
         val n = hs.size
-        if (from >= n) return
-        val off = FloatArray(n)
-        var o = 0f
         for (i in from until n) {
-            o += hs[i] + gap
-            off[i] = o
-        }
-        val dock = max(limit - baseBottom, minDock)
-        val c = dock * 1.3f
-        val lastRaw = 1f - exp(-off[n - 1] / c)
-        for (i in from until n) {
-            val raw = 1f - exp(-off[i] / c)
-            out.bottom[i] = baseBottom + dock * (if (lastRaw > 0.001f) raw / lastRaw else raw)
-            out.scale[i] = baseScale * (1f - dScale * min(1f, off[i] / ref))
+            val j = i - from + 1
+            out.bottom[i] = min(baseBottom + bandOffset(j, peek, decay), limit)
+            out.scale[i] = (1f - scaleStep * j).coerceAtLeast(0.5f)
             out.kind[i] = 1
         }
     }
 
+    // keadaan 2 gaya dock: 'full' kartu depan tampil penuh dengan jarak gap (boleh sedikit menumpuk),
+    // kartu sisanya ditumpuk rapat di belakang kartu penuh terakhir
     private fun layoutDockStack(
-        hs: FloatArray, top: Float, gap: Float, full: Int,
-        limit: Float, ref: Float, dScale: Float, frontScale: Float, minDock: Float, overlapMax: Float
+        hs: FloatArray, top: Float, gap: Float, full: Int, limit: Float,
+        peek: Float, decay: Float, scaleStep: Float, frontScale: Float, overlapMax: Float
     ): StateLayout {
         val n = hs.size
         val out = StateLayout(n)
@@ -1691,8 +1691,7 @@ class MainHook : IXposedHookLoadPackage {
 
         var sumH = 0f
         for (i in 0 until k) sumH += hs[i]
-        val reserve = if (n > k) minDock else 0f
-        val avail = limit - reserve - top
+        val avail = limit - dockReserve(n - k, peek, decay) - top
         val g = if (k > 1) ((avail - sumH) / (k - 1)).coerceIn(-overlapMax, gap) else gap
 
         var y = top
@@ -1703,18 +1702,19 @@ class MainHook : IXposedHookLoadPackage {
             out.kind[i] = 0
             y += g
         }
-        placeDock(out, k, out.bottom[k - 1], 1f, hs, gap, limit, minDock, ref, dScale)
+        placeDock(out, k, out.bottom[k - 1], hs, peek, decay, scaleStep, limit)
         return out
     }
 
+    // apakah 'full' kartu depan masih muat di atas garis bawah, dengan sisa ruang untuk tumpukan belakang
     private fun dockFits(
-        hs: FloatArray, top: Float, full: Int, limit: Float, minDock: Float, overlapMax: Float
+        hs: FloatArray, top: Float, full: Int, limit: Float, peek: Float, decay: Float, overlapMax: Float
     ): Boolean {
         val n = hs.size
         val k = full.coerceIn(1, n)
         var sum = 0f
         for (i in 0 until k) sum += hs[i]
-        val avail = limit - (if (n > k) minDock else 0f) - top
+        val avail = limit - dockReserve(n - k, peek, decay) - top
         return if (k > 1) (avail - sum) / (k - 1) >= -overlapMax else sum <= avail
     }
 
@@ -1934,8 +1934,9 @@ class MainHook : IXposedHookLoadPackage {
     // ---- penataan utama ----
     //
     // a: 0..1 animasi buka tumpukan (keluar dari pil). qIn: 0..1 jam mengecil dan daftar naik (boleh sampai 1.06).
-    // Keadaan 2 (q=0): kartu penuh sebanyak full2, sisanya menumpuk (dock). Keadaan 3 (q=1): daftar penuh
+    // Keadaan 2 (q=0): kartu penuh sebanyak full2, sisanya ditumpuk rapat (dock). Keadaan 3 (q=1): daftar penuh
     // dengan jarak kecil, atas dipotong fade, kartu bawah menumpuk (dock) sampai daftar digulir.
+    // Karet di ujung daftar (overPx) memakai efek pepat yang sama, baik untuk daftar yang bisa digulir maupun tidak.
     // Media player (splitMedia): kartunya TIDAK ikut tumpukan; di mode media saja (soloMedia) hanya kartu itu.
     private fun applyStack(sv: View, a: Float, qIn: Float) {
         val q = qIn.coerceIn(0f, 1f)
@@ -2053,14 +2054,12 @@ class MainHook : IXposedHookLoadPackage {
         val la = when {
             list2 != null -> list2
             Config.dockStack2 -> {
-                val refPx = (Config.dockRefDp * d).coerceAtLeast(1f)
-                val dScale = Config.dockScale.coerceIn(0f, 0.3f)
                 val overlapPx = Config.overlap2Dp * d
                 var full = min(Config.full2.coerceAtLeast(1), n)
-                while (full > 1 && !dockFits(hs, top2, full, bottom2, minPeek, overlapPx)) full--
+                while (full > 1 && !dockFits(hs, top2, full, bottom2, minPeek, decay, overlapPx)) full--
                 layoutDockStack(
-                    hs, top2, Config.gap2Dp * d, full, bottom2, refPx, dScale,
-                    Config.front2Scale.coerceIn(1f, 1.2f), minPeek, overlapPx
+                    hs, top2, Config.gap2Dp * d, full, bottom2, minPeek, decay, step,
+                    Config.front2Scale.coerceIn(1f, 1.2f), overlapPx
                 )
             }
             else -> layoutState(baseYs, hs, top2, 0f, Config.full2, Config.bands2, bottom2,
@@ -2073,9 +2072,9 @@ class MainHook : IXposedHookLoadPackage {
         if (q < 0.999f) scrollY = 0f
         scrollY = scrollY.coerceIn(0f, scrollMaxPx)
         val scroll = scrollY
-        // v0.57: karet di ujung bawah daftar yang bisa digulir ikut menggeser kartu ke atas
-        val overBottom = if (scrollMaxPx > 2f) overPx else 0f
-        val scrollVis = scroll + overBottom
+        // daftar yang bisa digulir tidak lagi digeser ke atas saat karet di bawah (itu yang membuat celah);
+        // efek pepat di bawah dipakai sama seperti daftar yang tidak bisa digulir
+        val scrollVis = scroll
 
         // dihitung sebelum titik asal, karena menghitung ulang pillGeo
         updateLabels(sv, a, targetTop, count)
@@ -2125,12 +2124,13 @@ class MainHook : IXposedHookLoadPackage {
         // efek jelly selama animasi lepas-jari
         val animRunning = animator?.isRunning == true || soloAnim?.isRunning == true
         val jl = if (animRunning) min(abs(jellyV) * 0.02f, 0.05f) * Config.jelly else 0f
-        // v0.56/v0.57: pepat cair. Positif = memendek, negatif = melar saat memantul kembali
+        // pepat cair: tumpukan diskala ke arah batas atas (smallTop) sehingga tepi atasnya tetap.
+        // Positif = memendek, negatif = melar saat memantul kembali. Berlaku untuk daftar scrollable maupun tidak.
         val maxO = (Config.overMaxDp * d).coerceAtLeast(1f)
         val squishV = if (q >= 0.999f && !soloMedia && overPx != 0f) {
             ((overPx / maxO) * Config.overSquish).coerceIn(-0.12f, 0.3f)
         } else 0f
-        val sqTop = if (scrollMaxPx <= 2f) squishV else 0f
+        val sqTop = squishV
 
         val verbose = Config.verbose
         val sb = StringBuilder()
@@ -2688,7 +2688,7 @@ class MainHook : IXposedHookLoadPackage {
     }
 
     // Pil bersama teks "N Notifications". Masuk keadaan 2: pil membesar sedikit, naik sedikit, lalu memudar.
-    // v0.57: karet tarik (pillPullX/Y) menggeser pil dan pil meregang searah tarikan (liquid).
+    // Karet tarik (pillPullX/Y) menggeser pil dan pil meregang searah tarikan (liquid).
     private fun updatePill(root: ViewGroup, a: Float, count: Int, rl: IntArray) {
         val pv = pill ?: return
         val pr = pillGeo
@@ -2736,7 +2736,7 @@ class MainHook : IXposedHookLoadPackage {
             1f + PILL_PULL_STRETCH * (ay - 0.5f * ax)
         )
 
-        // v0.56: menutup dan pil sudah cukup terlihat: goyang pegas cair
+        // menutup dan pil sudah cukup terlihat: goyang pegas cair
         if (pillWobPending && a <= Config.pillBounceAt && animator?.isRunning == true) {
             pillWobPending = false
             pv.wobble(Config.pillBounce, Config.pillBounceHz, Config.pillBounceDamp)
