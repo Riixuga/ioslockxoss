@@ -649,7 +649,7 @@ class PhonePreviewView(ctx: Context) : View(ctx) {
             p.color = Color.WHITE
             p.alpha = 210
             p.textAlign = Paint.Align.LEFT
-            p.textSize = 6.6f * d
+            p.textSize = 6.1f * d * (0.86f + 0.14f * scale)
             p.typeface = Typeface.DEFAULT_BOLD
             val labelY = pillTop - 6f * d - 3f * (cardH + gap) - 3f * d
             c.drawText("Notification Center", w * 0.09f, labelY, p)
@@ -688,12 +688,18 @@ class PhonePreviewView(ctx: Context) : View(ctx) {
         p.color = Brand.cyan
         p.alpha = 200
         c.drawRoundRect(r, pillH / 2f, pillH / 2f, p)
+        // teks jumlah notifikasi: ikut mengecil bersama pil dan dipangkas agar selalu muat di dalamnya
+        val countLabel = "\u2022 3 Notifications"
+        val baseTs = (7.0f * d * scale.coerceIn(0.8f, 1.3f)).coerceAtMost(pillH * 0.46f)
         p.style = Paint.Style.FILL
         p.color = Color.WHITE
         p.alpha = 240
-        p.textSize = 8.4f * d * scale.coerceAtMost(1.25f)
+        p.textSize = baseTs
         p.textAlign = Paint.Align.CENTER
-        c.drawText("\u2022 3 Notifications", w / 2f, pillCY + 3f * d * scale, p)
+        val maxTextW = (pw - 8f * d * scale).coerceAtLeast(1f)
+        val textW = p.measureText(countLabel)
+        if (textW > maxTextW) p.textSize = baseTs * (maxTextW / textW)
+        c.drawText(countLabel, w / 2f, pillCY + p.textSize * 0.36f, p)
 
         // ikon bulat senter / kamera
         p.alpha = 60
@@ -991,52 +997,6 @@ fun showLanguageSheet(act: Activity, pal: Pal, lang: String, onPicked: () -> Uni
         c.addView(row, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(0, 0, 0, act.dp(8)))
     }
     val close = textButton(act, pal, Strings.get(lang, "cancel"))
-    close.setOnClickListener { s.dialog.dismiss() }
-    c.addView(close, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-        gravity = Gravity.END
-        topMargin = act.dp(4)
-    })
-    s.show()
-}
-
-/** Editor lanjutan efek pantulan: pilih bagian mana yang dimatikan. onChanged dipanggil tiap kali ada perubahan. */
-fun showBounceEditor(act: Activity, pal: Pal, lang: String, onChanged: () -> Unit) {
-    val s = Sheet(act, pal, lang)
-    val c = s.content
-    c.addView(tv(act, Strings.get(lang, "bounce_editor_title"), 19f, pal.text, true))
-    c.addView(tv(act, Strings.get(lang, "disable_bounce_desc"), 13f, pal.sub).apply {
-        layoutParams = lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(0, act.dp(6), 0, act.dp(10))
-    })
-
-    fun row(iconKind: Int, title: String, checked: Boolean, onChange: (Boolean) -> Unit): View {
-        val r = LinearLayout(act)
-        r.orientation = LinearLayout.HORIZONTAL
-        r.gravity = Gravity.CENTER_VERTICAL
-        r.setPaddingRelative(0, act.dp(10), 0, act.dp(10))
-        r.addView(badgeView(act, iconKind, 36), lpv(act.dp(36), act.dp(36)).m(0, 0, act.dp(12), 0))
-        r.addView(tv(act, title, 15.5f, pal.text, true), lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val t = ToggleView(act, pal)
-        t.setChecked(checked, user = false, animate = false)
-        t.onChange = { on -> onChange(on); onChanged() }
-        r.addView(t, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        r.setOnClickListener { t.toggle() }
-        return r
-    }
-
-    c.addView(row(IconView.PILL, Strings.get(lang, "bounce_pill"), AppPrefs.pillBounceOn(act)) {
-        AppPrefs.setPillBounceOn(act, it)
-    })
-    c.addView(row(IconView.SLIDERS, Strings.get(lang, "bounce_rubber"), AppPrefs.bounceRubber(act)) {
-        AppPrefs.setBounceRubber(act, it)
-    })
-    c.addView(row(IconView.STACK, Strings.get(lang, "bounce_spring"), AppPrefs.bounceSpring(act)) {
-        AppPrefs.setBounceSpring(act, it)
-    })
-    c.addView(row(IconView.CHECK, Strings.get(lang, "bounce_jelly"), AppPrefs.bounceJelly(act)) {
-        AppPrefs.setBounceJelly(act, it)
-    })
-
-    val close = textButton(act, pal, Strings.get(lang, "close"))
     close.setOnClickListener { s.dialog.dismiss() }
     c.addView(close, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
         gravity = Gravity.END

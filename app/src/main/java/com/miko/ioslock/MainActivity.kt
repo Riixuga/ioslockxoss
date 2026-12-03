@@ -463,20 +463,7 @@ class MainActivity : Activity() {
     private fun buildStyleCard(): View {
         val card = cardView(this, pal)
 
-        val head = LinearLayout(this)
-        head.orientation = LinearLayout.HORIZONTAL
-        head.gravity = Gravity.CENTER_VERTICAL
-        head.setPaddingRelative(dp(16), dp(16), dp(16), dp(10))
-        head.addView(badgeView(this, IconView.STACK, 38), lpv(dp(38), dp(38)).m(0, 0, dp(12), 0))
-        val ht = LinearLayout(this)
-        ht.orientation = LinearLayout.VERTICAL
-        ht.addView(tv(this, s("style_title"), 16f, pal.text, true))
-        ht.addView(tv(this, s("style_desc"), 13f, pal.sub).apply {
-            layoutParams = lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(0, dp(2), 0, 0)
-        })
-        head.addView(ht, lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        card.addView(head, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-
+        // ---- "Notification style": pilihan muncul ke bawah saat judulnya diketuk ----
         val checkA = IconView(this, IconView.CHECK, pal.accent)
         val checkB = IconView(this, IconView.CHECK, pal.accent)
         var ios = AppPrefs.dockIos(this)
@@ -491,45 +478,97 @@ class MainActivity : Activity() {
             refresh()
             scheduleApply(true)
         }
-        card.addView(styleOption(IconView.PILL, s("style_original"), s("style_original_desc"), checkA) { pick(false) })
-        card.addView(dividerView(this, pal, 66))
-        card.addView(styleOption(IconView.STACK, s("style_ios"), s("style_ios_desc"), checkB) { pick(true) })
+
+        val options = LinearLayout(this)
+        options.orientation = LinearLayout.VERTICAL
+        options.setPaddingRelative(dp(12), 0, dp(12), dp(8))
+        options.visibility = View.GONE
+        options.addView(styleOption(IconView.PILL, s("style_original"), s("style_original_desc"), checkA) { pick(false) })
+        options.addView(dividerView(this, pal, 46))
+        options.addView(styleOption(IconView.STACK, s("style_ios"), s("style_ios_desc"), checkB) { pick(true) })
         refresh()
 
+        card.addView(
+            expandableHeader(IconView.STACK, s("style_title"), s("style_desc"), options),
+            lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+        card.addView(options, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
         card.addView(dividerView(this, pal, 16))
-        // nonaktifkan semua bounce sekaligus; teks membuka editor lanjutan
-        val brow = LinearLayout(this)
-        brow.orientation = LinearLayout.HORIZONTAL
-        brow.gravity = Gravity.CENTER_VERTICAL
-        brow.setPaddingRelative(dp(16), dp(14), dp(16), dp(14))
-        brow.background = rippleOf(pal, null)
-        brow.addView(badgeView(this, IconView.SLIDERS, 38), lpv(dp(38), dp(38)).m(0, 0, dp(12), 0))
-        val bt = LinearLayout(this)
-        bt.orientation = LinearLayout.VERTICAL
-        bt.addView(tv(this, s("disable_bounce"), 16f, pal.text, true))
-        bt.addView(tv(this, s("disable_bounce_desc"), 13f, pal.sub).apply {
+
+        // ---- "Bounce effect": tanpa tombol on/off, bagian pantulan muncul ke bawah ----
+        val bounceOpts = LinearLayout(this)
+        bounceOpts.orientation = LinearLayout.VERTICAL
+        bounceOpts.setPaddingRelative(dp(12), 0, dp(12), dp(8))
+        bounceOpts.visibility = View.GONE
+        bounceOpts.addView(bouncePartRow(IconView.SLIDERS, s("bounce_rubber"), AppPrefs.bounceRubber(this)) {
+            AppPrefs.setBounceRubber(this, it)
+            scheduleApply(true)
+        })
+        bounceOpts.addView(dividerView(this, pal, 46))
+        bounceOpts.addView(bouncePartRow(IconView.STACK, s("bounce_spring"), AppPrefs.bounceSpring(this)) {
+            AppPrefs.setBounceSpring(this, it)
+            scheduleApply(true)
+        })
+        bounceOpts.addView(dividerView(this, pal, 46))
+        bounceOpts.addView(bouncePartRow(IconView.CHECK, s("bounce_jelly"), AppPrefs.bounceJelly(this)) {
+            AppPrefs.setBounceJelly(this, it)
+            scheduleApply(true)
+        })
+
+        card.addView(
+            expandableHeader(IconView.SLIDERS, s("bounce_effect"), s("bounce_effect_desc"), bounceOpts),
+            lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+        card.addView(bounceOpts, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        return card
+    }
+
+    /** Judul yang bisa diketuk: isi [target] muncul ke bawah, chevron berputar. */
+    private fun expandableHeader(kind: Int, title: String, desc: String, target: View): View {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPaddingRelative(dp(16), dp(16), dp(16), dp(12))
+        row.background = rippleOf(pal, null)
+        row.isClickable = true
+        row.isFocusable = true
+        row.addView(badgeView(this, kind, 38), lpv(dp(38), dp(38)).m(0, 0, dp(12), 0))
+        val t = LinearLayout(this)
+        t.orientation = LinearLayout.VERTICAL
+        t.addView(tv(this, title, 16f, pal.text, true))
+        t.addView(tv(this, desc, 13f, pal.sub).apply {
             layoutParams = lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(0, dp(2), 0, 0)
         })
-        brow.addView(bt, lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).m(0, 0, dp(12), 0))
-        val bounceOff = AppPrefs.pillBounceOn(this) == false ||
-            AppPrefs.bounceRubber(this) == false ||
-            AppPrefs.bounceSpring(this) == false ||
-            AppPrefs.bounceJelly(this) == false
-        val bTog = ToggleView(this, pal)
-        bTog.setChecked(bounceOff, user = false, animate = false)
-        bTog.onChange = { off ->
-            AppPrefs.setPillBounceOn(this, !off)
-            AppPrefs.setBounceRubber(this, !off)
-            AppPrefs.setBounceSpring(this, !off)
-            AppPrefs.setBounceJelly(this, !off)
-            scheduleApply(true)
+        row.addView(t, lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).m(0, 0, dp(10), 0))
+        val chev = IconView(this, IconView.CHEVRON, pal.sub)
+        chev.rotation = 90f
+        row.addView(chev, lpv(dp(20), dp(20)))
+        row.setOnClickListener {
+            val show = target.visibility != View.VISIBLE
+            target.visibility = if (show) View.VISIBLE else View.GONE
+            chev.animate().scaleY(if (show) -1f else 1f).setDuration(150L).start()
         }
-        brow.addView(bTog, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        // ketuk teks -> editor lanjutan per bagian
-        brow.setOnClickListener { showBounceEditor(this, pal, lang) { scheduleApply(true) } }
-        bTog.setOnClickListener { bTog.toggle() }
-        card.addView(brow, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        return card
+        return row
+    }
+
+    /** Satu bagian efek pantulan dengan toggle sendiri (tanpa pantulan pil). */
+    private fun bouncePartRow(kind: Int, title: String, checked: Boolean, onChange: (Boolean) -> Unit): View {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPaddingRelative(dp(4), dp(10), dp(4), dp(10))
+        row.background = rippleOf(pal, null)
+        row.isClickable = true
+        row.isFocusable = true
+        row.addView(badgeView(this, kind, 34), lpv(dp(34), dp(34)).m(0, 0, dp(12), 0))
+        row.addView(tv(this, title, 15.5f, pal.text, true), lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).m(0, 0, dp(10), 0))
+        val tog = ToggleView(this, pal)
+        tog.setChecked(checked, user = false, animate = false)
+        tog.onChange = { on -> onChange(on) }
+        row.addView(tog, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        row.setOnClickListener { tog.toggle() }
+        return row
     }
 
     private fun styleOption(kind: Int, title: String, desc: String, check: IconView, onClick: () -> Unit): View {

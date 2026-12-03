@@ -151,6 +151,11 @@ object Strings {
             "Notifikasi menumpuk dari kartu pertama sampai terakhir",
             "تتكدّس الإشعارات من البطاقة الأولى حتى الأخيرة"
         ),
+        "bounce_effect_desc" to arrayOf(
+            "Choose which bounce parts stay on.",
+            "Pilih bagian pantulan yang tetap aktif.",
+            "اختر أجزاء الارتداد التي تبقى مفعّلة."
+        ),
         "disable_bounce" to arrayOf("Disable bounce", "Nonaktifkan pantulan", "تعطيل الارتداد"),
         "disable_bounce_desc" to arrayOf(
             "Turn off bounce effects. Tap to choose which ones.",

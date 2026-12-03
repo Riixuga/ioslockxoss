@@ -1712,6 +1712,47 @@ class MainHook : IXposedHookLoadPackage {
         return out
     }
 
+    // ---- hook khusus pilihan "iOS stack style" ----
+    // Tata letak keadaan 2 (dock baru terbuka) ala tumpukan notifikasi iOS: kartu depan tampil penuh,
+    // kartu-kartu berikutnya mengecil dan mundur ke bawah sehingga SETIAP tepinya terlihat, makin ke
+    // belakang makin banyak yang mengintip. Dipakai hanya saat Config.dockStack2 aktif
+    // (prop debug.ioslock.dockstack2 = 1, yaitu pilihan "iOS stack style" di aplikasi).
+    private fun applyIosStackStyle(
+        hs: FloatArray, top: Float, gap: Float, limit: Float, minPeek: Float, scaleStep: Float,
+        overlapMax: Float
+    ): StateLayout {
+        val n = hs.size
+        val out = StateLayout(n)
+
+        // kartu depan penuh; kalau ruangnya kurang, kurangi jumlah kartu penuh
+        var full = min(Config.full2.coerceAtLeast(1), n)
+        while (full > 1 && !dockFits(hs, top, full, limit, minPeek, overlapMax)) full--
+
+        var y = top
+        for (i in 0 until full) {
+            y += hs[i]
+            out.bottom[i] = y
+            out.scale[i] = 1f
+            out.kind[i] = 0
+            y += gap
+        }
+
+        val rest = n - full
+        if (rest > 0) {
+            val base = out.bottom[full - 1]
+            // tiap kartu di belakang mengintip lebih tebal dari kartu sebelumnya (khas tumpukan iOS)
+            val room = (limit - base).coerceAtLeast(minPeek * rest)
+            val peek = (room / rest).coerceIn(minPeek, minPeek * 2.4f)
+            for (j in 0 until rest) {
+                val i = full + j
+                out.bottom[i] = (base + peek * (j + 1)).coerceAtMost(limit)
+                out.scale[i] = (1f - scaleStep * (j + 1) * 1.4f).coerceAtLeast(0.80f)
+                out.kind[i] = 1
+            }
+        }
+        return out
+    }
+
     // apakah 'full' kartu depan masih muat di atas garis bawah, dengan sisa ruang untuk tumpukan belakang
     private fun dockFits(
         hs: FloatArray, top: Float, full: Int, limit: Float, minPeek: Float, overlapMax: Float
@@ -2062,15 +2103,9 @@ class MainHook : IXposedHookLoadPackage {
         } else null
         val la = when {
             list2 != null -> list2
-            Config.dockStack2 -> {
-                val overlapPx = Config.overlap2Dp * d
-                var full = min(Config.full2.coerceAtLeast(1), n)
-                while (full > 1 && !dockFits(hs, top2, full, bottom2, minPeek, overlapPx)) full--
-                layoutDockStack(
-                    hs, top2, Config.gap2Dp * d, full, bottom2, minPeek, DOCK2_PEEK_DP * d, step,
-                    Config.front2Scale.coerceIn(1f, 1.2f), overlapPx
-                )
-            }
+            Config.dockStack2 -> applyIosStackStyle(
+                hs, top2, Config.gap2Dp * d, bottom2, minPeek, step, Config.overlap2Dp * d
+            )
             else -> layoutState(baseYs, hs, top2, 0f, Config.full2, Config.bands2, bottom2,
                 minPeek, Config.peekMaxFrac.coerceIn(0.3f, 1f), decay, step)
         }
