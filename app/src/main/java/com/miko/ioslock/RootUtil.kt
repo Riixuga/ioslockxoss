@@ -160,6 +160,10 @@ object RootUtil {
         val notifCenter = if (AppPrefs.showNotifCenter(app)) "1" else "0"
         val dockIos = if (AppPrefs.dockIos(app)) "1" else "0"
         val bounce = if (AppPrefs.pillBounceOn(app)) "0.13" else "0"
+        // bounce notifikasi: karet ujung daftar, pegas, dan jelly bisa dimatikan terpisah
+        val overbounce = if (AppPrefs.bounceRubber(app)) "1" else "0"
+        val springdamp = if (AppPrefs.bounceSpring(app)) "0.68" else "1"
+        val jelly = if (AppPrefs.bounceJelly(app)) "1" else "0"
         run(
             "setprop debug.ioslock.powerbtn $power; " +
                 "setprop debug.ioslock.countfrac $pill; " +
@@ -167,7 +171,10 @@ object RootUtil {
                 "setprop debug.ioslock.pillscale $scale; " +
                 "setprop debug.ioslock.labels $notifCenter; " +
                 "setprop debug.ioslock.dockstack2 $dockIos; " +
-                "setprop debug.ioslock.pillbounce $bounce",
+                "setprop debug.ioslock.pillbounce $bounce; " +
+                "setprop debug.ioslock.overbounce $overbounce; " +
+                "setprop debug.ioslock.springdamp $springdamp; " +
+                "setprop debug.ioslock.jelly $jelly",
             cb
         )
     }

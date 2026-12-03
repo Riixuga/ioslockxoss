@@ -45,6 +45,14 @@ object AppPrefs {
     fun pillBounceOn(c: Context): Boolean = sp(c).getBoolean("pill_bounce_on", true)
     fun setPillBounceOn(c: Context, v: Boolean) { sp(c).edit().putBoolean("pill_bounce_on", v).apply() }
 
+    // bagian-bagian efek pantulan notifikasi yang bisa dimatikan satu per satu
+    fun bounceRubber(c: Context): Boolean = sp(c).getBoolean("bounce_rubber", true)
+    fun setBounceRubber(c: Context, v: Boolean) { sp(c).edit().putBoolean("bounce_rubber", v).apply() }
+    fun bounceSpring(c: Context): Boolean = sp(c).getBoolean("bounce_spring", true)
+    fun setBounceSpring(c: Context, v: Boolean) { sp(c).edit().putBoolean("bounce_spring", v).apply() }
+    fun bounceJelly(c: Context): Boolean = sp(c).getBoolean("bounce_jelly", true)
+    fun setBounceJelly(c: Context, v: Boolean) { sp(c).edit().putBoolean("bounce_jelly", v).apply() }
+
     // pemberitahuan pembuka (muncul sekali) dan catatan pembaruan (muncul sekali per versi)
     fun noticeSeen(c: Context): Boolean = sp(c).getBoolean("notice_seen", false)
     fun setNoticeSeen(c: Context, v: Boolean) { sp(c).edit().putBoolean("notice_seen", v).apply() }
@@ -124,6 +132,38 @@ object Strings {
         "dock_style" to arrayOf("Dock animation style", "Gaya animasi dock", "أسلوب حركة الحزمة"),
         "dock_style_ios" to arrayOf("Stacked iOS style", "Tumpuk gaya iOS", "تجميع بأسلوب iOS"),
         "bounce_effect" to arrayOf("Bounce effect", "Efek pantul", "تأثير الارتداد"),
+        "sec_style" to arrayOf("Notification style", "Gaya notifikasi", "أسلوب الإشعارات"),
+        "style_title" to arrayOf("Notification style", "Gaya notifikasi", "أسلوب الإشعارات"),
+        "style_desc" to arrayOf(
+            "How notifications are arranged when the dock opens.",
+            "Bagaimana notifikasi ditata saat dock dibuka.",
+            "كيف تُرتّب الإشعارات عند فتح الحزمة."
+        ),
+        "style_original" to arrayOf("Original", "Original", "الأصلي"),
+        "style_original_desc" to arrayOf(
+            "Cards in a simple list",
+            "Kartu dalam daftar sederhana",
+            "بطاقات في قائمة بسيطة"
+        ),
+        "style_ios" to arrayOf("iOS stack style", "Tumpuk gaya iOS", "تجميع بأسلوب iOS"),
+        "style_ios_desc" to arrayOf(
+            "Notifications stack from the first card to the last",
+            "Notifikasi menumpuk dari kartu pertama sampai terakhir",
+            "تتكدّس الإشعارات من البطاقة الأولى حتى الأخيرة"
+        ),
+        "disable_bounce" to arrayOf("Disable bounce", "Nonaktifkan pantulan", "تعطيل الارتداد"),
+        "disable_bounce_desc" to arrayOf(
+            "Turn off bounce effects. Tap to choose which ones.",
+            "Matikan efek pantulan. Ketuk untuk memilih bagiannya.",
+            "أوقف تأثيرات الارتداد. اضغط للاختيار."
+        ),
+        "bounce_editor_title" to arrayOf("Bounce effects", "Efek pantulan", "تأثيرات الارتداد"),
+        "bounce_pill" to arrayOf("Pill bounce", "Pantulan pil", "ارتداد الكبسولة"),
+        "bounce_rubber" to arrayOf("Edge rubber", "Karet di ujung daftar", "مطاطية الحد"),
+        "bounce_spring" to arrayOf("Spring animation", "Animasi pegas", "حركة نابضية"),
+        "bounce_jelly" to arrayOf("Jelly stretch", "Regangan jelly", "تمدد هلامي"),
+        "hdr_reset" to arrayOf("Reset UI", "Reset UI", "إعادة الواجهة"),
+        "hdr_settings" to arrayOf("Settings", "Pengaturan", "الإعدادات"),
         "sec_more" to arrayOf("More", "Lainnya", "المزيد"),
         "bug_title" to arrayOf("Bug report", "Laporkan bug", "الإبلاغ عن خطأ"),
         "bug_desc" to arrayOf(

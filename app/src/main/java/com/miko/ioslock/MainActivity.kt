@@ -154,8 +154,8 @@ class MainActivity : Activity() {
         body.addView(buildPowerCard())
         body.addView(sectionLabel(this, pal, s("sec_pill")))
         body.addView(buildPillCard())
-        body.addView(sectionLabel(this, pal, s("sec_effects")))
-        body.addView(buildEffectsCard())
+        body.addView(sectionLabel(this, pal, s("sec_style")))
+        body.addView(buildStyleCard())
         body.addView(sectionLabel(this, pal, s("sec_more")))
         body.addView(buildMoreCard())
         body.addView(buildFooter())
@@ -198,16 +198,16 @@ class MainActivity : Activity() {
         })
         top.addView(titles, lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-        // tombol Reset UI sekarang berupa ikon, di samping tombol pengaturan bahasa
+        // tombol Reset UI dan pengaturan: ikon dengan teks di bawahnya
         top.addView(
-            headerIconButton(this, IconView.RESET, s("restart_cd")) { showRestartConfirm(this, pal, lang) },
-            lpv(dp(42), dp(42)).m(dp(8), 0, 0, 0)
+            labeledHeaderIcon(IconView.RESET, s("restart_cd"), s("hdr_reset")) { showRestartConfirm(this, pal, lang) },
+            lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(dp(8), 0, 0, 0)
         )
         top.addView(
-            headerIconButton(this, IconView.GEAR, s("settings")) {
+            labeledHeaderIcon(IconView.GEAR, s("settings"), s("hdr_settings")) {
                 showLanguageSheet(this, pal, lang) { recreate() }
             },
-            lpv(dp(42), dp(42)).m(dp(8), 0, 0, 0)
+            lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(dp(6), 0, 0, 0)
         )
         h.addView(top, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
@@ -308,12 +308,6 @@ class MainActivity : Activity() {
         val vt = tv(this, "", 30f, pal.accent, true)
         valueText = vt
         side.addView(vt)
-        val reset = textButton(this, pal, s("pill_default"))
-        val rbg = GradientDrawable()
-        rbg.cornerRadius = dpf(18f)
-        rbg.setColor(pal.chip)
-        reset.background = rippleOf(pal, rbg)
-        side.addView(reset, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(0, dp(8), 0, 0))
         top.addView(side, lpv(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         pad.addView(top, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
@@ -323,6 +317,8 @@ class MainActivity : Activity() {
         val startFrac = AppPrefs.pillFrac(this)
         sl.value = (startFrac - AppPrefs.PILL_MIN) / range
         pv.frac = startFrac
+        pv.scale = AppPrefs.pillScale(this)
+        pv.showLabel = AppPrefs.showNotifCenter(this)
         vt.text = fracText(startFrac)
         sl.onChange = { v, done ->
             val f = (Math.round((AppPrefs.PILL_MIN + v * range) * 200f) / 200f)
@@ -332,7 +328,19 @@ class MainActivity : Activity() {
             AppPrefs.setPillFrac(this, f)
             scheduleApply(done)
         }
-        pad.addView(sl, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(0, dp(10), 0, 0))
+        val posRow = LinearLayout(this)
+        posRow.orientation = LinearLayout.HORIZONTAL
+        posRow.gravity = Gravity.CENTER_VERTICAL
+        posRow.addView(sl, lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        posRow.addView(resetIconButton {
+            val d = AppPrefs.PILL_DEFAULT
+            sl.value = (d - AppPrefs.PILL_MIN) / range
+            pv.frac = d
+            vt.text = fracText(d)
+            AppPrefs.setPillFrac(this, d)
+            scheduleApply(true)
+        }, lpv(dp(36), dp(36)).m(dp(6), 0, 0, 0))
+        pad.addView(posRow, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(0, dp(10), 0, 0))
 
         val ends = LinearLayout(this)
         ends.orientation = LinearLayout.HORIZONTAL
@@ -356,98 +364,191 @@ class MainActivity : Activity() {
         sizeRow.gravity = Gravity.CENTER_VERTICAL
         sizeRow.addView(ssl, lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         sizeRow.addView(sizeText, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(dp(8), 0, 0, 0))
+        sizeRow.addView(resetIconButton {
+            val d = AppPrefs.PILL_SCALE_DEFAULT
+            ssl.value = (d - AppPrefs.PILL_SCALE_MIN) / sizeRange
+            sizeText?.text = String.format(Locale.US, "%.2fx", d)
+            AppPrefs.setPillScale(this, d)
+            pv.scale = d
+            scheduleApply(true)
+        }, lpv(dp(36), dp(36)).m(dp(4), 0, 0, 0))
         pad.addView(sizeRow, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(0, dp(6), 0, 0))
         ssl.onChange = { v, done ->
             val sc = (AppPrefs.PILL_SCALE_MIN + v * sizeRange).coerceIn(AppPrefs.PILL_SCALE_MIN, AppPrefs.PILL_SCALE_MAX)
             val r = (Math.round(sc * 100f) / 100f)
             sizeText?.text = String.format(Locale.US, "%.2fx", r)
+            pv.scale = r
             AppPrefs.setPillScale(this, r)
             scheduleApply(done)
         }
 
-        reset.setOnClickListener {
-            val d = AppPrefs.PILL_DEFAULT
-            sl.value = (d - AppPrefs.PILL_MIN) / range
-            pv.frac = d
-            vt.text = fracText(d)
-            AppPrefs.setPillFrac(this, d)
-            scheduleApply(true)
-        }
-
         card.addView(pad, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        // teks "Notification Center" dan efek pantulan dipindah ke tab pil ini
+        card.addView(dividerView(this, pal, 16))
+        card.addView(buildNotifCenterToggle(pv), lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        card.addView(dividerView(this, pal, 16))
+        card.addView(buildPillBounceToggle(), lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         return card
     }
 
-    private fun buildEffectsCard(): View {
-        val card = cardView(this, pal)
-        // toggle teks Notification Center
-        val row1 = LinearLayout(this)
-        row1.orientation = LinearLayout.HORIZONTAL
-        row1.gravity = Gravity.CENTER_VERTICAL
-        row1.setPaddingRelative(dp(16), dp(14), dp(16), dp(14))
-        row1.background = rippleOf(pal, null)
-        val t1 = LinearLayout(this)
-        t1.orientation = LinearLayout.VERTICAL
-        t1.addView(tv(this, s("notif_center_text"), 16f, pal.text, true))
-        t1.addView(tv(this, s("pill_desc"), 13f, pal.sub).apply {
-            layoutParams = lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(0, dp(2), 0, 0)
-        })
-        row1.addView(t1, lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).m(0, 0, dp(12), 0))
-        val tog1 = ToggleView(this, pal)
-        tog1.setChecked(AppPrefs.showNotifCenter(this), user = false, animate = false)
-        tog1.onChange = { on ->
+    private fun labeledHeaderIcon(kind: Int, desc: String, label: String, onClick: () -> Unit): View {
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.gravity = Gravity.CENTER_HORIZONTAL
+        col.addView(headerIconButton(this, kind, desc, onClick), lpv(dp(42), dp(42)))
+        col.addView(tv(this, label, 10f, 0xE6FFFFFF.toInt(), true).apply { gravity = Gravity.CENTER }, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(0, dp(3), 0, 0))
+        return col
+    }
+
+    private fun resetIconButton(onClick: () -> Unit): FrameLayout {
+        val f = FrameLayout(this)
+        val bg = GradientDrawable()
+        bg.shape = GradientDrawable.OVAL
+        bg.setColor(pal.chip)
+        f.background = rippleOf(pal, bg)
+        f.isClickable = true
+        f.isFocusable = true
+        f.addView(IconView(this, IconView.RESET, pal.accent), FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
+        f.setOnClickListener { onClick() }
+        return f
+    }
+
+    private fun buildNotifCenterToggle(pv: PhonePreviewView): View {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPaddingRelative(dp(16), dp(14), dp(16), dp(14))
+        row.background = rippleOf(pal, null)
+        row.addView(badgeView(this, IconView.TAG, 38), lpv(dp(38), dp(38)).m(0, 0, dp(12), 0))
+        val t = LinearLayout(this)
+        t.orientation = LinearLayout.VERTICAL
+        t.addView(tv(this, s("notif_center_text"), 16f, pal.text, true))
+        row.addView(t, lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).m(0, 0, dp(12), 0))
+        val tog = ToggleView(this, pal)
+        tog.setChecked(AppPrefs.showNotifCenter(this), user = false, animate = false)
+        tog.onChange = { on ->
             AppPrefs.setShowNotifCenter(this, on)
+            pv.showLabel = on
+            pv.invalidate()
             scheduleApply(true)
         }
-        row1.addView(tog1, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        row1.setOnClickListener { tog1.toggle() }
-        card.addView(row1, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        card.addView(dividerView(this, pal, 70))
+        row.addView(tog, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        row.setOnClickListener { tog.toggle() }
+        return row
+    }
 
-        // pilihan gaya animasi dock: original vs tumpuk gaya ios
-        val row2 = LinearLayout(this)
-        row2.orientation = LinearLayout.HORIZONTAL
-        row2.gravity = Gravity.CENTER_VERTICAL
-        row2.setPaddingRelative(dp(16), dp(14), dp(16), dp(14))
-        row2.background = rippleOf(pal, null)
-        val t2 = LinearLayout(this)
-        t2.orientation = LinearLayout.VERTICAL
-        t2.addView(tv(this, s("dock_style"), 16f, pal.text, true))
-        t2.addView(tv(this, s("dock_style_ios"), 13f, pal.sub).apply {
-            layoutParams = lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(0, dp(2), 0, 0)
-        })
-        row2.addView(t2, lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).m(0, 0, dp(12), 0))
-        val tog2 = ToggleView(this, pal)
-        tog2.setChecked(AppPrefs.dockIos(this), user = false, animate = false)
-        tog2.onChange = { on ->
-            AppPrefs.setDockIos(this, on)
-            scheduleApply(true)
-        }
-        row2.addView(tog2, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        row2.setOnClickListener { tog2.toggle() }
-        card.addView(row2, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        card.addView(dividerView(this, pal, 70))
-
-        // toggle bounce effect
-        val row3 = LinearLayout(this)
-        row3.orientation = LinearLayout.HORIZONTAL
-        row3.gravity = Gravity.CENTER_VERTICAL
-        row3.setPaddingRelative(dp(16), dp(14), dp(16), dp(14))
-        row3.background = rippleOf(pal, null)
-        val t3 = LinearLayout(this)
-        t3.orientation = LinearLayout.VERTICAL
-        t3.addView(tv(this, s("bounce_effect"), 16f, pal.text, true))
-        row3.addView(t3, lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).m(0, 0, dp(12), 0))
-        val tog3 = ToggleView(this, pal)
-        tog3.setChecked(AppPrefs.pillBounceOn(this), user = false, animate = false)
-        tog3.onChange = { on ->
+    private fun buildPillBounceToggle(): View {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPaddingRelative(dp(16), dp(14), dp(16), dp(14))
+        row.background = rippleOf(pal, null)
+        row.addView(badgeView(this, IconView.SLIDERS, 38), lpv(dp(38), dp(38)).m(0, 0, dp(12), 0))
+        val t = LinearLayout(this)
+        t.orientation = LinearLayout.VERTICAL
+        t.addView(tv(this, s("bounce_effect"), 16f, pal.text, true))
+        row.addView(t, lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).m(0, 0, dp(12), 0))
+        val tog = ToggleView(this, pal)
+        tog.setChecked(AppPrefs.pillBounceOn(this), user = false, animate = false)
+        tog.onChange = { on ->
             AppPrefs.setPillBounceOn(this, on)
             scheduleApply(true)
         }
-        row3.addView(tog3, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        row3.setOnClickListener { tog3.toggle() }
-        card.addView(row3, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        row.addView(tog, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        row.setOnClickListener { tog.toggle() }
+        return row
+    }
+
+    private fun buildStyleCard(): View {
+        val card = cardView(this, pal)
+
+        val head = LinearLayout(this)
+        head.orientation = LinearLayout.HORIZONTAL
+        head.gravity = Gravity.CENTER_VERTICAL
+        head.setPaddingRelative(dp(16), dp(16), dp(16), dp(10))
+        head.addView(badgeView(this, IconView.STACK, 38), lpv(dp(38), dp(38)).m(0, 0, dp(12), 0))
+        val ht = LinearLayout(this)
+        ht.orientation = LinearLayout.VERTICAL
+        ht.addView(tv(this, s("style_title"), 16f, pal.text, true))
+        ht.addView(tv(this, s("style_desc"), 13f, pal.sub).apply {
+            layoutParams = lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(0, dp(2), 0, 0)
+        })
+        head.addView(ht, lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        card.addView(head, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val checkA = IconView(this, IconView.CHECK, pal.accent)
+        val checkB = IconView(this, IconView.CHECK, pal.accent)
+        var ios = AppPrefs.dockIos(this)
+        fun refresh() {
+            checkA.visibility = if (ios) View.INVISIBLE else View.VISIBLE
+            checkB.visibility = if (ios) View.VISIBLE else View.INVISIBLE
+        }
+        fun pick(v: Boolean) {
+            if (ios == v) return
+            ios = v
+            AppPrefs.setDockIos(this, v)
+            refresh()
+            scheduleApply(true)
+        }
+        card.addView(styleOption(IconView.PILL, s("style_original"), s("style_original_desc"), checkA) { pick(false) })
+        card.addView(dividerView(this, pal, 66))
+        card.addView(styleOption(IconView.STACK, s("style_ios"), s("style_ios_desc"), checkB) { pick(true) })
+        refresh()
+
+        card.addView(dividerView(this, pal, 16))
+        // nonaktifkan semua bounce sekaligus; teks membuka editor lanjutan
+        val brow = LinearLayout(this)
+        brow.orientation = LinearLayout.HORIZONTAL
+        brow.gravity = Gravity.CENTER_VERTICAL
+        brow.setPaddingRelative(dp(16), dp(14), dp(16), dp(14))
+        brow.background = rippleOf(pal, null)
+        brow.addView(badgeView(this, IconView.SLIDERS, 38), lpv(dp(38), dp(38)).m(0, 0, dp(12), 0))
+        val bt = LinearLayout(this)
+        bt.orientation = LinearLayout.VERTICAL
+        bt.addView(tv(this, s("disable_bounce"), 16f, pal.text, true))
+        bt.addView(tv(this, s("disable_bounce_desc"), 13f, pal.sub).apply {
+            layoutParams = lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(0, dp(2), 0, 0)
+        })
+        brow.addView(bt, lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).m(0, 0, dp(12), 0))
+        val bounceOff = AppPrefs.pillBounceOn(this) == false ||
+            AppPrefs.bounceRubber(this) == false ||
+            AppPrefs.bounceSpring(this) == false ||
+            AppPrefs.bounceJelly(this) == false
+        val bTog = ToggleView(this, pal)
+        bTog.setChecked(bounceOff, user = false, animate = false)
+        bTog.onChange = { off ->
+            AppPrefs.setPillBounceOn(this, !off)
+            AppPrefs.setBounceRubber(this, !off)
+            AppPrefs.setBounceSpring(this, !off)
+            AppPrefs.setBounceJelly(this, !off)
+            scheduleApply(true)
+        }
+        brow.addView(bTog, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        // ketuk teks -> editor lanjutan per bagian
+        brow.setOnClickListener { showBounceEditor(this, pal, lang) { scheduleApply(true) } }
+        bTog.setOnClickListener { bTog.toggle() }
+        card.addView(brow, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         return card
+    }
+
+    private fun styleOption(kind: Int, title: String, desc: String, check: IconView, onClick: () -> Unit): View {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPaddingRelative(dp(16), dp(12), dp(16), dp(12))
+        row.background = rippleOf(pal, null)
+        row.addView(badgeView(this, kind, 34), lpv(dp(34), dp(34)).m(0, 0, dp(12), 0))
+        val t = LinearLayout(this)
+        t.orientation = LinearLayout.VERTICAL
+        t.addView(tv(this, title, 15.5f, pal.text, true))
+        t.addView(tv(this, desc, 12.5f, pal.sub).apply {
+            layoutParams = lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(0, dp(1), 0, 0)
+        })
+        row.addView(t, lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).m(0, 0, dp(10), 0))
+        row.addView(check, lpv(dp(22), dp(22)))
+        row.setOnClickListener { onClick() }
+        return row
     }
 
     private fun linkRow(kind: Int, title: String, desc: String, onClick: () -> Unit): View {

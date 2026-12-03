@@ -153,6 +153,8 @@ class IconView(ctx: Context, private val kind: Int, private var tint: Int) : Vie
         const val BACK = 12
         const val TAG = 13
         const val WARN = 14
+        const val STACK = 15
+        const val SLIDERS = 16
     }
 
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -220,6 +222,8 @@ class IconView(ctx: Context, private val kind: Int, private var tint: Int) : Vie
             }
             TAG -> drawTag(c, s)
             WARN -> drawWarn(c, s)
+            STACK -> drawStack(c, s)
+            SLIDERS -> drawSliders(c, s)
         }
         c.restore()
     }
@@ -348,6 +352,24 @@ class IconView(ctx: Context, private val kind: Int, private var tint: Int) : Vie
         c.drawPath(path, stroke)
         c.drawLine(s * 0.5f, s * 0.38f, s * 0.5f, s * 0.58f, stroke)
         c.drawCircle(s * 0.5f, s * 0.69f, s * 0.04f, fill)
+    }
+
+    private fun drawStack(c: Canvas, s: Float) {
+        box.set(s * 0.30f, s * 0.16f, s * 0.70f, s * 0.40f)
+        c.drawRoundRect(box, s * 0.07f, s * 0.07f, stroke)
+        box.set(s * 0.20f, s * 0.38f, s * 0.80f, s * 0.60f)
+        c.drawRoundRect(box, s * 0.07f, s * 0.07f, stroke)
+        box.set(s * 0.12f, s * 0.60f, s * 0.88f, s * 0.84f)
+        c.drawRoundRect(box, s * 0.07f, s * 0.07f, stroke)
+    }
+
+    private fun drawSliders(c: Canvas, s: Float) {
+        val xs = floatArrayOf(0.36f, 0.64f, 0.44f)
+        val ys = floatArrayOf(0.28f, 0.50f, 0.72f)
+        for (i in 0 until 3) {
+            c.drawLine(s * 0.16f, s * ys[i], s * 0.84f, s * ys[i], stroke)
+            c.drawCircle(s * xs[i], s * ys[i], s * 0.075f, fill)
+        }
     }
 
     private fun drawTag(c: Canvas, s: Float) {
@@ -551,6 +573,16 @@ class PhonePreviewView(ctx: Context) : View(ctx) {
             field = v
             invalidate()
         }
+    var scale = AppPrefs.PILL_SCALE_DEFAULT
+        set(v) {
+            field = v
+            invalidate()
+        }
+    var showLabel = true
+        set(v) {
+            field = v
+            invalidate()
+        }
     private val d = ctx.resources.displayMetrics.density
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val clip = Path()
@@ -597,12 +629,35 @@ class PhonePreviewView(ctx: Context) : View(ctx) {
         p.alpha = 255
         p.typeface = Typeface.DEFAULT
 
-        // dock: kartu keluar dari pil ke atas
-        val pillH = 18f * d
-        val pillCY = h * frac
+        // ikon bulat (senter/kamera) di sudut bawah: acuan posisi 93%
+        val iconR = 6.5f * d
+        val iconCY = h * 0.955f
+        val iconLX = w * 0.15f
+        val iconRX = w * 0.85f
+
+        // pil: 93% harus sejajar dengan ikon bulat, lalu digeser 0.2% ke bawah
+        val pillH = 18f * d * scale
+        val alignShift = (iconCY - h * 0.93f) + h * 0.002f
+        val pillCY = (h * frac + alignShift).coerceIn(pillH / 2f + 2f * d, h - pillH / 2f - 2f * d)
         val pillTop = pillCY - pillH / 2f
         val cardH = 21f * d
         val gap = 5f * d
+
+        // teks "Notification Center" di atas tumpukan (ikut toggle)
+        if (showLabel) {
+            p.style = Paint.Style.FILL
+            p.color = Color.WHITE
+            p.alpha = 210
+            p.textAlign = Paint.Align.LEFT
+            p.textSize = 6.6f * d
+            p.typeface = Typeface.DEFAULT_BOLD
+            val labelY = pillTop - 6f * d - 3f * (cardH + gap) - 3f * d
+            c.drawText("Notification Center", w * 0.09f, labelY, p)
+            p.alpha = 255
+            p.typeface = Typeface.DEFAULT
+        }
+
+        // dock: kartu keluar dari pil ke atas
         for (k in 2 downTo 0) {
             val bottom = pillTop - 6f * d - k * (cardH + gap)
             val top = bottom - cardH
@@ -620,8 +675,9 @@ class PhonePreviewView(ctx: Context) : View(ctx) {
             c.drawRoundRect(r, 2f * d, 2f * d, p)
         }
 
-        // pil
-        val pw = 74f * d
+        // pil: lebar ikut ukuran, dibatasi sampai sudut dalam ikon bulat
+        val innerSpan = (iconRX - iconR) - (iconLX + iconR)
+        val pw = (54f * d * scale).coerceAtMost(innerSpan)
         r.set(w / 2f - pw / 2f, pillTop, w / 2f + pw / 2f, pillTop + pillH)
         p.style = Paint.Style.FILL
         p.color = Color.WHITE
@@ -635,14 +691,14 @@ class PhonePreviewView(ctx: Context) : View(ctx) {
         p.style = Paint.Style.FILL
         p.color = Color.WHITE
         p.alpha = 240
-        p.textSize = 8.4f * d
+        p.textSize = 8.4f * d * scale.coerceAtMost(1.25f)
         p.textAlign = Paint.Align.CENTER
-        c.drawText("\u2022 3 Notifications", w / 2f, pillCY + 3f * d, p)
+        c.drawText("\u2022 3 Notifications", w / 2f, pillCY + 3f * d * scale, p)
 
-        // tombol senter / kamera
+        // ikon bulat senter / kamera
         p.alpha = 60
-        c.drawCircle(w * 0.15f, h * 0.955f, 6.5f * d, p)
-        c.drawCircle(w * 0.85f, h * 0.955f, 6.5f * d, p)
+        c.drawCircle(iconLX, iconCY, iconR, p)
+        c.drawCircle(iconRX, iconCY, iconR, p)
         p.alpha = 255
         c.restore()
 
@@ -935,6 +991,52 @@ fun showLanguageSheet(act: Activity, pal: Pal, lang: String, onPicked: () -> Uni
         c.addView(row, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(0, 0, 0, act.dp(8)))
     }
     val close = textButton(act, pal, Strings.get(lang, "cancel"))
+    close.setOnClickListener { s.dialog.dismiss() }
+    c.addView(close, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        gravity = Gravity.END
+        topMargin = act.dp(4)
+    })
+    s.show()
+}
+
+/** Editor lanjutan efek pantulan: pilih bagian mana yang dimatikan. onChanged dipanggil tiap kali ada perubahan. */
+fun showBounceEditor(act: Activity, pal: Pal, lang: String, onChanged: () -> Unit) {
+    val s = Sheet(act, pal, lang)
+    val c = s.content
+    c.addView(tv(act, Strings.get(lang, "bounce_editor_title"), 19f, pal.text, true))
+    c.addView(tv(act, Strings.get(lang, "disable_bounce_desc"), 13f, pal.sub).apply {
+        layoutParams = lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(0, act.dp(6), 0, act.dp(10))
+    })
+
+    fun row(iconKind: Int, title: String, checked: Boolean, onChange: (Boolean) -> Unit): View {
+        val r = LinearLayout(act)
+        r.orientation = LinearLayout.HORIZONTAL
+        r.gravity = Gravity.CENTER_VERTICAL
+        r.setPaddingRelative(0, act.dp(10), 0, act.dp(10))
+        r.addView(badgeView(act, iconKind, 36), lpv(act.dp(36), act.dp(36)).m(0, 0, act.dp(12), 0))
+        r.addView(tv(act, title, 15.5f, pal.text, true), lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val t = ToggleView(act, pal)
+        t.setChecked(checked, user = false, animate = false)
+        t.onChange = { on -> onChange(on); onChanged() }
+        r.addView(t, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        r.setOnClickListener { t.toggle() }
+        return r
+    }
+
+    c.addView(row(IconView.PILL, Strings.get(lang, "bounce_pill"), AppPrefs.pillBounceOn(act)) {
+        AppPrefs.setPillBounceOn(act, it)
+    })
+    c.addView(row(IconView.SLIDERS, Strings.get(lang, "bounce_rubber"), AppPrefs.bounceRubber(act)) {
+        AppPrefs.setBounceRubber(act, it)
+    })
+    c.addView(row(IconView.STACK, Strings.get(lang, "bounce_spring"), AppPrefs.bounceSpring(act)) {
+        AppPrefs.setBounceSpring(act, it)
+    })
+    c.addView(row(IconView.CHECK, Strings.get(lang, "bounce_jelly"), AppPrefs.bounceJelly(act)) {
+        AppPrefs.setBounceJelly(act, it)
+    })
+
+    val close = textButton(act, pal, Strings.get(lang, "close"))
     close.setOnClickListener { s.dialog.dismiss() }
     c.addView(close, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
         gravity = Gravity.END
