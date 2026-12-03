@@ -19,7 +19,10 @@ object AppInfo {
 object AppPrefs {
     const val PILL_DEFAULT = 0.845f
     const val PILL_MIN = 0.60f
-    const val PILL_MAX = 0.92f
+    const val PILL_MAX = 1.0f
+    const val PILL_SCALE_DEFAULT = 1.0f
+    const val PILL_SCALE_MIN = 0.7f
+    const val PILL_SCALE_MAX = 1.4f
 
     private fun sp(c: Context): SharedPreferences =
         c.applicationContext.getSharedPreferences("ioslock_app", Context.MODE_PRIVATE)
@@ -29,6 +32,18 @@ object AppPrefs {
 
     fun pillFrac(c: Context): Float = sp(c).getFloat("pill_frac", PILL_DEFAULT).coerceIn(PILL_MIN, PILL_MAX)
     fun setPillFrac(c: Context, v: Float) { sp(c).edit().putFloat("pill_frac", v).apply() }
+
+    fun pillScale(c: Context): Float = sp(c).getFloat("pill_scale", PILL_SCALE_DEFAULT).coerceIn(PILL_SCALE_MIN, PILL_SCALE_MAX)
+    fun setPillScale(c: Context, v: Float) { sp(c).edit().putFloat("pill_scale", v).apply() }
+
+    fun showNotifCenter(c: Context): Boolean = sp(c).getBoolean("show_notif_center", true)
+    fun setShowNotifCenter(c: Context, v: Boolean) { sp(c).edit().putBoolean("show_notif_center", v).apply() }
+
+    fun dockIos(c: Context): Boolean = sp(c).getBoolean("dock_ios", false)
+    fun setDockIos(c: Context, v: Boolean) { sp(c).edit().putBoolean("dock_ios", v).apply() }
+
+    fun pillBounceOn(c: Context): Boolean = sp(c).getBoolean("pill_bounce_on", true)
+    fun setPillBounceOn(c: Context, v: Boolean) { sp(c).edit().putBoolean("pill_bounce_on", v).apply() }
 
     // pemberitahuan pembuka (muncul sekali) dan catatan pembaruan (muncul sekali per versi)
     fun noticeSeen(c: Context): Boolean = sp(c).getBoolean("notice_seen", false)
@@ -103,6 +118,12 @@ object Strings {
         ),
         "pill_position" to arrayOf("Position", "Posisi", "الموضع"),
         "pill_default" to arrayOf("Reset to default", "Kembalikan default", "استعادة الافتراضي"),
+        "sec_effects" to arrayOf("Effects & options", "Efek & opsi", "التأثيرات والخيارات"),
+        "pill_size" to arrayOf("Pill size", "Ukuran pil", "حجم الكبسولة"),
+        "notif_center_text" to arrayOf("\"Notification Center\" text", "Teks \"Notification Center\"", "نص \"Notification Center\""),
+        "dock_style" to arrayOf("Dock animation style", "Gaya animasi dock", "أسلوب حركة الحزمة"),
+        "dock_style_ios" to arrayOf("Stacked iOS style", "Tumpuk gaya iOS", "تجميع بأسلوب iOS"),
+        "bounce_effect" to arrayOf("Bounce effect", "Efek pantul", "تأثير الارتداد"),
         "sec_more" to arrayOf("More", "Lainnya", "المزيد"),
         "bug_title" to arrayOf("Bug report", "Laporkan bug", "الإبلاغ عن خطأ"),
         "bug_desc" to arrayOf(

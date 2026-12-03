@@ -97,7 +97,7 @@ object Config {
     // keadaan 2: skala kartu depan pada mode dock (1 = normal)
     val front2Scale: Float get() = prop("debug.ioslock.front2scale").toFloatOrNull() ?: 1f
     // keadaan 2: mode dock (kartu di belakang kartu penuh menumpuk seperti stage 3). Matikan: setprop debug.ioslock.dockstack2 0
-    val dockStack2: Boolean get() = prop("debug.ioslock.dockstack2") != "0"
+    val dockStack2: Boolean get() = prop("debug.ioslock.dockstack2") == "1"
     // keadaan 2: jarak antar kartu penuh boleh negatif sampai sekian dp
     val overlap2Dp: Float get() = prop("debug.ioslock.overlap2dp").toFloatOrNull() ?: 12f
     // keadaan 3: jarak antar kartu, tinggi dan skala tumpukan bawah (dock)
@@ -135,6 +135,10 @@ object Config {
     // teks "Notification Center": jarak dari tepi kiri (dp) dan ukuran (sp)
     val labelLeftDp: Float get() = prop("debug.ioslock.labelleftdp").toFloatOrNull() ?: 28f
     val labelSp: Float get() = prop("debug.ioslock.labelsp").toFloatOrNull() ?: 15f
+    // tampilkan teks "Notification Center" (matikan: setprop debug.ioslock.labels 0)
+    val labels: Boolean get() { val r = prop("debug.ioslock.labels"); return r == "" || r != "0" }
+    // skala pil (beserta teksnya)
+    val pillScale: Float get() = (prop("debug.ioslock.pillscale").toFloatOrNull() ?: 1f).coerceIn(0.7f, 1.4f)
 
     // pil kaca (blur) di belakang teks "N Notifications" (matikan: setprop debug.ioslock.pill 0)
     val pillOn: Boolean get() = prop("debug.ioslock.pill") != "0"

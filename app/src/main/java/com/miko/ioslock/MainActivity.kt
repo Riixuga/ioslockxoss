@@ -31,6 +31,8 @@ class MainActivity : Activity() {
     private var preview: PhonePreviewView? = null
     private var valueText: TextView? = null
     private var slider: GradientSlider? = null
+    private var sizeSlider: GradientSlider? = null
+    private var sizeText: TextView? = null
 
     private fun s(key: String) = Strings.get(lang, key)
 
@@ -152,6 +154,8 @@ class MainActivity : Activity() {
         body.addView(buildPowerCard())
         body.addView(sectionLabel(this, pal, s("sec_pill")))
         body.addView(buildPillCard())
+        body.addView(sectionLabel(this, pal, s("sec_effects")))
+        body.addView(buildEffectsCard())
         body.addView(sectionLabel(this, pal, s("sec_more")))
         body.addView(buildMoreCard())
         body.addView(buildFooter())
@@ -337,6 +341,30 @@ class MainActivity : Activity() {
         ends.setPaddingRelative(dp(4), 0, dp(4), 0)
         pad.addView(ends, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
+        // slider ukuran pil (beserta teksnya)
+        pad.addView(tv(this, s("pill_size"), 12.5f, pal.sub, true).apply {
+            layoutParams = lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(0, dp(10), 0, dp(4))
+        })
+        val ssl = GradientSlider(this, pal)
+        sizeSlider = ssl
+        val sizeRange = AppPrefs.PILL_SCALE_MAX - AppPrefs.PILL_SCALE_MIN
+        val startSize = AppPrefs.pillScale(this)
+        ssl.value = (startSize - AppPrefs.PILL_SCALE_MIN) / sizeRange
+        sizeText = tv(this, String.format(Locale.US, "%.2fx", startSize), 14f, pal.accent, true)
+        val sizeRow = LinearLayout(this)
+        sizeRow.orientation = LinearLayout.HORIZONTAL
+        sizeRow.gravity = Gravity.CENTER_VERTICAL
+        sizeRow.addView(ssl, lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        sizeRow.addView(sizeText, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(dp(8), 0, 0, 0))
+        pad.addView(sizeRow, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(0, dp(6), 0, 0))
+        ssl.onChange = { v, done ->
+            val sc = (AppPrefs.PILL_SCALE_MIN + v * sizeRange).coerceIn(AppPrefs.PILL_SCALE_MIN, AppPrefs.PILL_SCALE_MAX)
+            val r = (Math.round(sc * 100f) / 100f)
+            sizeText?.text = String.format(Locale.US, "%.2fx", r)
+            AppPrefs.setPillScale(this, r)
+            scheduleApply(done)
+        }
+
         reset.setOnClickListener {
             val d = AppPrefs.PILL_DEFAULT
             sl.value = (d - AppPrefs.PILL_MIN) / range
@@ -347,6 +375,78 @@ class MainActivity : Activity() {
         }
 
         card.addView(pad, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        return card
+    }
+
+    private fun buildEffectsCard(): View {
+        val card = cardView(this, pal)
+        // toggle teks Notification Center
+        val row1 = LinearLayout(this)
+        row1.orientation = LinearLayout.HORIZONTAL
+        row1.gravity = Gravity.CENTER_VERTICAL
+        row1.setPaddingRelative(dp(16), dp(14), dp(16), dp(14))
+        row1.background = rippleOf(pal, null)
+        val t1 = LinearLayout(this)
+        t1.orientation = LinearLayout.VERTICAL
+        t1.addView(tv(this, s("notif_center_text"), 16f, pal.text, true))
+        t1.addView(tv(this, s("pill_desc"), 13f, pal.sub).apply {
+            layoutParams = lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(0, dp(2), 0, 0)
+        })
+        row1.addView(t1, lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).m(0, 0, dp(12), 0))
+        val tog1 = ToggleView(this, pal)
+        tog1.setChecked(AppPrefs.showNotifCenter(this), user = false, animate = false)
+        tog1.onChange = { on ->
+            AppPrefs.setShowNotifCenter(this, on)
+            scheduleApply(true)
+        }
+        row1.addView(tog1, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        row1.setOnClickListener { tog1.toggle() }
+        card.addView(row1, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        card.addView(dividerView(this, pal, 70))
+
+        // pilihan gaya animasi dock: original vs tumpuk gaya ios
+        val row2 = LinearLayout(this)
+        row2.orientation = LinearLayout.HORIZONTAL
+        row2.gravity = Gravity.CENTER_VERTICAL
+        row2.setPaddingRelative(dp(16), dp(14), dp(16), dp(14))
+        row2.background = rippleOf(pal, null)
+        val t2 = LinearLayout(this)
+        t2.orientation = LinearLayout.VERTICAL
+        t2.addView(tv(this, s("dock_style"), 16f, pal.text, true))
+        t2.addView(tv(this, s("dock_style_ios"), 13f, pal.sub).apply {
+            layoutParams = lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(0, dp(2), 0, 0)
+        })
+        row2.addView(t2, lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).m(0, 0, dp(12), 0))
+        val tog2 = ToggleView(this, pal)
+        tog2.setChecked(AppPrefs.dockIos(this), user = false, animate = false)
+        tog2.onChange = { on ->
+            AppPrefs.setDockIos(this, on)
+            scheduleApply(true)
+        }
+        row2.addView(tog2, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        row2.setOnClickListener { tog2.toggle() }
+        card.addView(row2, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        card.addView(dividerView(this, pal, 70))
+
+        // toggle bounce effect
+        val row3 = LinearLayout(this)
+        row3.orientation = LinearLayout.HORIZONTAL
+        row3.gravity = Gravity.CENTER_VERTICAL
+        row3.setPaddingRelative(dp(16), dp(14), dp(16), dp(14))
+        row3.background = rippleOf(pal, null)
+        val t3 = LinearLayout(this)
+        t3.orientation = LinearLayout.VERTICAL
+        t3.addView(tv(this, s("bounce_effect"), 16f, pal.text, true))
+        row3.addView(t3, lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).m(0, 0, dp(12), 0))
+        val tog3 = ToggleView(this, pal)
+        tog3.setChecked(AppPrefs.pillBounceOn(this), user = false, animate = false)
+        tog3.onChange = { on ->
+            AppPrefs.setPillBounceOn(this, on)
+            scheduleApply(true)
+        }
+        row3.addView(tog3, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        row3.setOnClickListener { tog3.toggle() }
+        card.addView(row3, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         return card
     }
 

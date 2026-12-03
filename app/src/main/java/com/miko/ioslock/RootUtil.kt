@@ -156,10 +156,18 @@ object RootUtil {
         val pill = String.format(Locale.US, "%.4f", frac)
         // titik asal animasi buka dock (dipakai kalau pil dimatikan) ikut bergeser bersama pil
         val origin = String.format(Locale.US, "%.4f", frac + 0.01f)
+        val scale = String.format(Locale.US, "%.4f", AppPrefs.pillScale(app))
+        val notifCenter = if (AppPrefs.showNotifCenter(app)) "1" else "0"
+        val dockIos = if (AppPrefs.dockIos(app)) "1" else "0"
+        val bounce = if (AppPrefs.pillBounceOn(app)) "0.13" else "0"
         run(
             "setprop debug.ioslock.powerbtn $power; " +
                 "setprop debug.ioslock.countfrac $pill; " +
-                "setprop debug.ioslock.originfrac $origin",
+                "setprop debug.ioslock.originfrac $origin; " +
+                "setprop debug.ioslock.pillscale $scale; " +
+                "setprop debug.ioslock.labels $notifCenter; " +
+                "setprop debug.ioslock.dockstack2 $dockIos; " +
+                "setprop debug.ioslock.pillbounce $bounce",
             cb
         )
     }

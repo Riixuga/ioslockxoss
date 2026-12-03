@@ -2316,6 +2316,7 @@ class MainHook : IXposedHookLoadPackage {
             pillMediaT = 1f
         }
 
+        ln.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f * Config.pillScale)
         pillGeo = pillRect(root, count)
 
         if (labelsBlocked(root)) {
@@ -2329,8 +2330,8 @@ class MainHook : IXposedHookLoadPackage {
         root.getLocationOnScreen(rl)
         val mt = pillMediaT.coerceIn(0f, 1f)
 
-        // "Notification Center": tidak tampil di mode media saja
-        val a1 = if (soloMedia) 0f else ((a - 0.3f) / 0.5f).coerceIn(0f, 1f)
+        // "Notification Center": tidak tampil di mode media saja / bila dimatikan
+        val a1 = if (!Config.labels || soloMedia) 0f else ((a - 0.3f) / 0.5f).coerceIn(0f, 1f)
         lc.visibility = if (a1 > 0.01f) View.VISIBLE else View.INVISIBLE
         lc.alpha = a1
         lc.setTextSize(TypedValue.COMPLEX_UNIT_SP, Config.labelSp)
@@ -2386,13 +2387,14 @@ class MainHook : IXposedHookLoadPackage {
         val dm = root.resources.displayMetrics
         val d = dm.density
         val ln = labelCount
+        val scale = Config.pillScale
         val tw = ln?.paint?.measureText(countText(max(count, 1))) ?: (140f * d)
         val th = if (ln != null && ln.height > 0) ln.height.toFloat() else 24f * d
-        val countW = tw + 2f * Config.pillPadHDp * d
+        val countW = (tw + 2f * Config.pillPadHDp * d) * scale
         val maxW = (dm.widthPixels - 28f * d).coerceAtLeast(countW)
-        val mediaW = (Config.pillMediaDp * d).coerceIn(countW, maxW)
+        val mediaW = (Config.pillMediaDp * d * scale).coerceIn(countW, maxW)
         val w = countW + (mediaW - countW) * pillMediaT.coerceIn(-0.12f, 1.12f)
-        val h = th + 2f * Config.pillPadVDp * d
+        val h = (th + 2f * Config.pillPadVDp * d) * scale
         val cx = dm.widthPixels / 2f
         val cy = dm.heightPixels * Config.countFrac
         return floatArrayOf(cx - w / 2f, cy - h / 2f, w, h)
@@ -2745,7 +2747,7 @@ class MainHook : IXposedHookLoadPackage {
         )
 
         // menutup dan pil sudah cukup terlihat: goyang pegas cair
-        if (pillWobPending && a <= Config.pillBounceAt && animator?.isRunning == true) {
+        if (Config.pillBounce > 0f && pillWobPending && a <= Config.pillBounceAt && animator?.isRunning == true) {
             pillWobPending = false
             pv.wobble(Config.pillBounce, Config.pillBounceHz, Config.pillBounceDamp)
         }
