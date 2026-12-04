@@ -557,7 +557,7 @@ class MainActivity : Activity() {
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
-        row.setPaddingRelative(dp(4), dp(10), dp(4), dp(10))
+        row.setPaddingRelative(dp(16), dp(12), dp(16), dp(12))
         row.background = rippleOf(pal, null)
         row.isClickable = true
         row.isFocusable = true

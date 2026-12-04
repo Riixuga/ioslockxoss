@@ -168,7 +168,7 @@ object Strings {
         "bounce_spring" to arrayOf("Spring animation", "Animasi pegas", "حركة نابضية"),
         "bounce_jelly" to arrayOf("Jelly stretch", "Regangan jelly", "تمدد هلامي"),
         "hdr_reset" to arrayOf("Reset UI", "Reset UI", "إعادة الواجهة"),
-        "hdr_settings" to arrayOf("Settings", "Pengaturan", "الإعدادات"),
+        "hdr_settings" to arrayOf("Languages", "Bahasa", "اللغات"),
         "sec_more" to arrayOf("More", "Lainnya", "المزيد"),
         "bug_title" to arrayOf("Bug report", "Laporkan bug", "الإبلاغ عن خطأ"),
         "bug_desc" to arrayOf(

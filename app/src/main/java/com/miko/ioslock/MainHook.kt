@@ -2103,9 +2103,15 @@ class MainHook : IXposedHookLoadPackage {
         } else null
         val la = when {
             list2 != null -> list2
-            Config.dockStack2 -> applyIosStackStyle(
-                hs, top2, Config.gap2Dp * d, bottom2, minPeek, step, Config.overlap2Dp * d
-            )
+            Config.dockStack2 -> {
+                val overlapPx = Config.overlap2Dp * d
+                var full = min(Config.full2.coerceAtLeast(1), n)
+                while (full > 1 && !dockFits(hs, top2, full, bottom2, minPeek, overlapPx)) full--
+                layoutDockStack(
+                    hs, top2, Config.gap2Dp * d, full, bottom2, minPeek, DOCK2_PEEK_DP * d, step,
+                    Config.front2Scale.coerceIn(1f, 1.2f), overlapPx
+                )
+            }
             else -> layoutState(baseYs, hs, top2, 0f, Config.full2, Config.bands2, bottom2,
                 minPeek, Config.peekMaxFrac.coerceIn(0.3f, 1f), decay, step)
         }
