@@ -485,11 +485,11 @@ class MainActivity : Activity() {
         options.orientation = LinearLayout.VERTICAL
         options.setPaddingRelative(dp(12), 0, dp(12), dp(8))
         options.visibility = View.GONE
-        options.addView(styleOption(IconView.PILL, s("style_original"), s("style_original_desc"), checkOrig) { pick(0) })
+        options.addView(styleOption(IconView.PILL, s("style_original"), checkOrig) { pick(0) })
         options.addView(dividerView(this, pal, 46))
-        options.addView(styleOption(IconView.STACK, s("style_ios"), s("style_ios_desc"), checkS1) { pick(1) })
+        options.addView(styleOption(IconView.STACK, s("style_ios"), checkS1) { pick(1) })
         options.addView(dividerView(this, pal, 46))
-        options.addView(styleOption(IconView.STACK, s("style_stack2"), s("style_stack2_desc"), checkS2) { pick(2) })
+        options.addView(styleOption(IconView.STACK, s("style_stack2"), checkS2) { pick(2) })
         refresh()
 
         card.addView(
@@ -575,20 +575,14 @@ class MainActivity : Activity() {
         return row
     }
 
-    private fun styleOption(kind: Int, title: String, desc: String, check: IconView, onClick: () -> Unit): View {
+    private fun styleOption(kind: Int, title: String, check: IconView, onClick: () -> Unit): View {
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
         row.setPaddingRelative(dp(16), dp(12), dp(16), dp(12))
         row.background = rippleOf(pal, null)
         row.addView(badgeView(this, kind, 34), lpv(dp(34), dp(34)).m(0, 0, dp(12), 0))
-        val t = LinearLayout(this)
-        t.orientation = LinearLayout.VERTICAL
-        t.addView(tv(this, title, 15.5f, pal.text, true))
-        t.addView(tv(this, desc, 12.5f, pal.sub).apply {
-            layoutParams = lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(0, dp(1), 0, 0)
-        })
-        row.addView(t, lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).m(0, 0, dp(10), 0))
+        row.addView(tv(this, title, 15.5f, pal.text, true), lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).m(0, 0, dp(10), 0))
         row.addView(check, lpv(dp(22), dp(22)))
         row.setOnClickListener { onClick() }
         return row

@@ -159,6 +159,7 @@ object RootUtil {
         val scale = String.format(Locale.US, "%.4f", AppPrefs.pillScale(app))
         val notifCenter = if (AppPrefs.showNotifCenter(app)) "1" else "0"
         val dockIos = if (AppPrefs.dockIos(app)) "1" else "0"
+        val stack4State = if (AppPrefs.stackPreset(app) == 2) "1" else "0"
         val bounce = if (AppPrefs.pillBounceOn(app)) "0.13" else "0"
         // bounce notifikasi: karet ujung daftar, pegas, dan jelly bisa dimatikan terpisah
         val overbounce = if (AppPrefs.bounceRubber(app)) "1" else "0"
@@ -171,6 +172,7 @@ object RootUtil {
                 "setprop debug.ioslock.pillscale $scale; " +
                 "setprop debug.ioslock.labels $notifCenter; " +
                 "setprop debug.ioslock.dockstack2 $dockIos; " +
+                "setprop debug.ioslock.stack4state $stack4State; " +
                 "setprop debug.ioslock.pillbounce $bounce; " +
                 "setprop debug.ioslock.overbounce $overbounce; " +
                 "setprop debug.ioslock.springdamp $springdamp; " +

@@ -98,6 +98,8 @@ object Config {
     val front2Scale: Float get() = prop("debug.ioslock.front2scale").toFloatOrNull() ?: 1f
     // keadaan 2: mode dock (kartu di belakang kartu penuh menumpuk seperti stage 3). Matikan: setprop debug.ioslock.dockstack2 0
     val dockStack2: Boolean get() = prop("debug.ioslock.dockstack2") == "1"
+    // 4 keadaan (dengan state tengah) hanya untuk Stack 2 (preset 2); Stack 1 pakai 3 keadaan
+    val stack4State: Boolean get() = prop("debug.ioslock.stack4state") == "1"
     // keadaan 2: jarak antar kartu penuh boleh negatif sampai sekian dp
     val overlap2Dp: Float get() = prop("debug.ioslock.overlap2dp").toFloatOrNull() ?: 12f
     // keadaan 3: jarak antar kartu, tinggi dan skala tumpukan bawah (dock)

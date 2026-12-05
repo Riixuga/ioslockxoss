@@ -314,7 +314,7 @@ class MainHook : IXposedHookLoadPackage {
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
         val cl = lpparam.classLoader
-        log("v0.64 loaded into SystemUI")
+        log("v0.65 loaded into SystemUI")
 
         val clockHelper = "com.transsion.keyguard.clock.KeyguardClockHelper"
         val clockInteractor = "com.transsion.keyguard.clock.domain.interactor.KeyguardClockInteractor"
@@ -884,7 +884,7 @@ class MainHook : IXposedHookLoadPackage {
 
     // v0.61: iOS stack style = 4 keadaan (progress 0..3). Mode lain 3 keadaan (0..2).
     // 0 = pil, 1 = kartu 1 + tumpukan, 2 = tiga kartu + tumpukan, 3 = daftar penuh
-    private fun fourState(): Boolean = Config.dockStack2 && !soloMedia
+    private fun fourState(): Boolean = Config.dockStack2 && Config.stack4State && !soloMedia
     private fun maxProg(): Float = if (fourState()) 3f else 2f
 
     private fun aOf(p: Float): Float = min(p, 1f)
@@ -2248,9 +2248,14 @@ class MainHook : IXposedHookLoadPackage {
             }
         }
 
-        // v0.61: iOS stack style, keadaan 2 baru di depan keadaan 3 (la3)
+        // v0.61: iOS stack style. Stack 1 (3 keadaan) langsung pakai layoutIosSingle (iOS) agar
+        // tumpukan saat swipe tetap bergaya iOS; Stack 2 (4 keadaan) blend single -> dock.
         val la = if (Config.dockStack2 && !soloMedia) {
-            blendStage(layoutIosSingle(la3, n, bottom2, minPeek, step), la3, bStage, Config.stagger)
+            if (fourState()) {
+                blendStage(layoutIosSingle(la3, n, bottom2, minPeek, step), la3, bStage, Config.stagger)
+            } else {
+                layoutIosSingle(la3, n, bottom2, minPeek, step)
+            }
         } else la3
 
         val lb = layoutList(hs, smallTop, Config.gap3Dp * d)
