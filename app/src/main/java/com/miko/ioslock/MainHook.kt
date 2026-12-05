@@ -314,7 +314,7 @@ class MainHook : IXposedHookLoadPackage {
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
         val cl = lpparam.classLoader
-        log("v0.62 loaded into SystemUI")
+        log("v0.63 loaded into SystemUI")
 
         val clockHelper = "com.transsion.keyguard.clock.KeyguardClockHelper"
         val clockInteractor = "com.transsion.keyguard.clock.domain.interactor.KeyguardClockInteractor"
@@ -920,15 +920,42 @@ class MainHook : IXposedHookLoadPackage {
     private fun totalDistDp(): Float =
         Config.rangeDp + Config.stage2Dp + (if (fourState()) STAGE_MID_DP else 0f)
 
-    // target snap untuk 4 keadaan: keadaan terdekat, fling maju/mundur satu keadaan dari keadaan awal
+    // target snap untuk 4 keadaan: keadaan terdekat, fling maju/mundur satu keadaan dari keadaan awal.
+    // KECUALI: keadaan 3 (progress 2, "tiga kartu") tidak lagi jadi titik berhenti: scroll dari
+    // keadaan 2 (progress 1) langsung masuk ke keadaan 4 (progress 3), jadi titik snap yang valid
+    // hanya 0, 1, dan 3 (progress 2 dilewati).
+    private fun snapRound4(x: Float): Float {
+        val r = round(x).toInt()
+        return when (r) {
+            0 -> 0f
+            1 -> 1f
+            2 -> if (x < 2f) 1f else 3f
+            else -> 3f
+        }.coerceIn(0f, maxProg())
+    }
     private fun snapTarget4(base: Float, p: Float, fUp: Boolean, fDown: Boolean): Float {
         val top = maxProg()
-        val b = round(base).coerceIn(0f, top)
+        val b = snapRound4(base)
+        val rp = snapRound4(p)
         val t = when {
-            fUp -> max(b + 1f, round(p))
-            fDown -> min(b - 1f, round(p))
+            fUp -> {
+                val next = when (b) {
+                    0f -> 1f
+                    1f -> 3f
+                    else -> top
+                }
+                max(next, rp)
+            }
+            fDown -> {
+                val prev = when (b) {
+                    top -> 1f
+                    1f -> 0f
+                    else -> 0f
+                }
+                min(prev, rp)
+            }
             p < Config.openAt + (if (b < 0.5f) 0f else 0.15f) -> 0f
-            else -> round(p).coerceIn(1f, top)
+            else -> rp.coerceIn(1f, top)
         }
         return t.coerceIn(0f, top)
     }
@@ -1331,13 +1358,14 @@ class MainHook : IXposedHookLoadPackage {
             if (taken || pillTaken || sliderDrag || screenOff || aod || !applied) return
             if (animator?.isRunning == true || soloAnim?.isRunning == true) return
             val p = progress
-            if (p >= 0f && p <= maxProg() + 0.001f && abs(p - round(p)) > 0.02f) {
+            val nr = if (fourState()) snapRound4(p) else round(p).coerceIn(0f, maxProg())
+            if (p >= 0f && p <= maxProg() + 0.001f && abs(p - nr) > 0.02f) {
                 val t = if (soloMedia) {
                     if (p >= 0.5f) 1f else 0f
                 } else if (lastSnapTarget in 0f..maxProg()) {
                     lastSnapTarget
                 } else {
-                    round(p).coerceIn(0f, maxProg())
+                    nr
                 }
                 log("settle: progress menggantung p=$p -> $t")
                 snap(t)
