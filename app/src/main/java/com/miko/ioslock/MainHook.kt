@@ -81,6 +81,9 @@ class MainHook : IXposedHookLoadPackage {
         // v0.59: keadaan 2, jarak maksimum (dp) tumpukan belakang mengintip di bawah kartu penuh terakhir
         const val DOCK2_PEEK_DP = 17f
 
+        // v0.61: iOS stack style punya 4 keadaan. Jarak geser (dp) untuk tahap keadaan 2 -> 3
+        const val STAGE_MID_DP = 100f
+
         // jenis geser karet pada pil
         const val RUBBER_NONE = 0
         const val RUBBER_H = 1   // horizontal: satu halaman, atau sudah di ujung halaman
@@ -311,7 +314,7 @@ class MainHook : IXposedHookLoadPackage {
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
         val cl = lpparam.classLoader
-        log("v0.60 loaded into SystemUI")
+        log("v0.61 loaded into SystemUI")
 
         val clockHelper = "com.transsion.keyguard.clock.KeyguardClockHelper"
         val clockInteractor = "com.transsion.keyguard.clock.domain.interactor.KeyguardClockInteractor"
@@ -879,19 +882,55 @@ class MainHook : IXposedHookLoadPackage {
 
     // ---- tahap swipe: 0..1 kartu muncul, 1..2 naik ----
 
+    // v0.61: iOS stack style = 4 keadaan (progress 0..3). Mode lain 3 keadaan (0..2).
+    // 0 = pil, 1 = kartu 1 + tumpukan, 2 = tiga kartu + tumpukan, 3 = daftar penuh
+    private fun fourState(): Boolean = Config.dockStack2 && !soloMedia
+    private fun maxProg(): Float = if (fourState()) 3f else 2f
+
     private fun aOf(p: Float): Float = min(p, 1f)
-    private fun qOf(p: Float): Float = (p - 1f).coerceIn(0f, 1.06f)
+    // tahap keadaan 2 -> 3 (hanya 4 keadaan)
+    private fun bOf(p: Float): Float = if (fourState()) (p - 1f).coerceIn(0f, 1f) else 1f
+    private fun qOf(p: Float): Float = (p - (maxProg() - 1f)).coerceIn(0f, 1.06f)
 
     private fun progressToDist(p: Float): Float {
         val l1 = Config.rangeDp
         val l2 = Config.stage2Dp
-        return if (p <= 1f) p * l1 else l1 + (p - 1f) * l2
+        if (!fourState()) return if (p <= 1f) p * l1 else l1 + (p - 1f) * l2
+        val lm = STAGE_MID_DP
+        return when {
+            p <= 1f -> p * l1
+            p <= 2f -> l1 + (p - 1f) * lm
+            else -> l1 + lm + (p - 2f) * l2
+        }
     }
 
     private fun distToProgress(d: Float): Float {
         val l1 = Config.rangeDp
         val l2 = Config.stage2Dp
-        return if (d <= l1) d / l1 else 1f + (d - l1) / l2
+        if (!fourState()) return if (d <= l1) d / l1 else 1f + (d - l1) / l2
+        val lm = STAGE_MID_DP
+        return when {
+            d <= l1 -> d / l1
+            d <= l1 + lm -> 1f + (d - l1) / lm
+            else -> 2f + (d - l1 - lm) / l2
+        }
+    }
+
+    // total jarak geser (dp) sampai keadaan terakhir
+    private fun totalDistDp(): Float =
+        Config.rangeDp + Config.stage2Dp + (if (fourState()) STAGE_MID_DP else 0f)
+
+    // target snap untuk 4 keadaan: keadaan terdekat, fling maju/mundur satu keadaan dari keadaan awal
+    private fun snapTarget4(base: Float, p: Float, fUp: Boolean, fDown: Boolean): Float {
+        val top = maxProg()
+        val b = round(base).coerceIn(0f, top)
+        val t = when {
+            fUp -> max(b + 1f, round(p))
+            fDown -> min(b - 1f, round(p))
+            p < Config.openAt + (if (b < 0.5f) 0f else 0.15f) -> 0f
+            else -> round(p).coerceIn(1f, top)
+        }
+        return t.coerceIn(0f, top)
     }
 
     // ---- sentuhan ----
@@ -1140,10 +1179,11 @@ class MainHook : IXposedHookLoadPackage {
         if (taken) {
             when (a) {
                 MotionEvent.ACTION_MOVE -> {
-                    val l12 = Config.rangeDp + Config.stage2Dp
+                    val l12 = totalDistDp()
+                    val topP = maxProg()
                     val moved = (startY - ev.rawY) / d
                     val dist = progressToDist(baseProgress) + baseScroll / d + moved
-                    progress = distToProgress(min(dist, l12).coerceAtLeast(0f)).coerceIn(0f, 2f)
+                    progress = distToProgress(min(dist, l12).coerceAtLeast(0f)).coerceIn(0f, topP)
                     if (soloMedia) progress = progress.coerceAtMost(1f)
                     val rawS = (dist - l12) * d
                     scrollY = rawS.coerceIn(0f, scrollMaxPx)
@@ -1154,7 +1194,7 @@ class MainHook : IXposedHookLoadPackage {
                         val maxO = (Config.overMaxDp * d).coerceAtLeast(1f)
                         maxO * (1f - exp(-over / maxO))
                     } else 0f
-                    if (scrollMaxPx > 2f && progress >= 1.99f) sliderPoke = true
+                    if (scrollMaxPx > 2f && progress >= topP - 0.01f) sliderPoke = true
                     applyState()
                     if (Config.verbose) logT("progress", "p=$progress")
                 }
@@ -1173,6 +1213,8 @@ class MainHook : IXposedHookLoadPackage {
                     val target = if (soloMedia) {
                         if (baseProgress < 0.5f) { if (fUp || (!fDown && progress >= openAt)) 1f else 0f }
                         else { if (progress < 0.97f) 0f else 1f }
+                    } else if (fourState()) {
+                        snapTarget4(baseProgress, progress, fUp, fDown)
                     } else if (baseProgress < 0.5f) {
                         when {
                             fDown -> 0f
@@ -1191,12 +1233,12 @@ class MainHook : IXposedHookLoadPackage {
                     if (target != progress || (soloMedia && target <= 0.01f)) snap(target)
                     // lepas jari saat karet di ujung daftar masih ditarik: pantul kembali dengan goyang cair
                     // (sama untuk daftar yang bisa digulir maupun tidak)
-                    if (Config.overBounce && !soloMedia && progress >= 1.97f) {
+                    if (Config.overBounce && !soloMedia && progress >= maxProg() - 0.03f) {
                         val kick = if (fUp) (vUp / 6000f).coerceIn(0f, 1f) * Config.overMaxDp * d * 0.5f else 0f
                         val from = max(overPx, kick)
                         if (from > 1f) springBackOver(from) else overPx = 0f
                     } else overPx = 0f
-                    if (progress >= 1.97f && scrollMaxPx > 2f && abs(v) > 250f && Config.flingFactor > 0f) {
+                    if (progress >= maxProg() - 0.03f && scrollMaxPx > 2f && abs(v) > 250f && Config.flingFactor > 0f) {
                         flingScroll(-v * Config.flingFactor)
                     }
                 }
@@ -1289,13 +1331,13 @@ class MainHook : IXposedHookLoadPackage {
             if (taken || pillTaken || sliderDrag || screenOff || aod || !applied) return
             if (animator?.isRunning == true || soloAnim?.isRunning == true) return
             val p = progress
-            if (p >= 0f && p <= 2.001f && abs(p - round(p)) > 0.02f) {
+            if (p >= 0f && p <= maxProg() + 0.001f && abs(p - round(p)) > 0.02f) {
                 val t = if (soloMedia) {
                     if (p >= 0.5f) 1f else 0f
-                } else if (lastSnapTarget in 0f..2f) {
+                } else if (lastSnapTarget in 0f..maxProg()) {
                     lastSnapTarget
                 } else {
-                    round(p).coerceIn(0f, 2f)
+                    round(p).coerceIn(0f, maxProg())
                 }
                 log("settle: progress menggantung p=$p -> $t")
                 snap(t)
@@ -1370,8 +1412,9 @@ class MainHook : IXposedHookLoadPackage {
             }
             soloOpenT = 1f
         }
-        if (target < 1.99f) scrollAnimator?.cancel()
-        if (target >= 1.99f && scrollMaxPx > 2f) sliderPoke = true
+        val topP = maxProg()
+        if (target < topP - 0.01f) scrollAnimator?.cancel()
+        if (target >= topP - 0.01f && scrollMaxPx > 2f) sliderPoke = true
         lastSnapTarget = target
         val start = progress
         val closing = target <= 0.01f
@@ -1382,7 +1425,7 @@ class MainHook : IXposedHookLoadPackage {
         an.addUpdateListener {
             val f = it.animatedValue as Float
             val e = if (closing) settleEase(f) else springEase(f)
-            progress = (start + (target - start) * e).coerceIn(0f, 2.08f)
+            progress = (start + (target - start) * e).coerceIn(0f, maxProg() + 0.08f)
             feedJelly(progress)
             applyState()
         }
@@ -1553,7 +1596,7 @@ class MainHook : IXposedHookLoadPackage {
                 if (soloMedia) {
                     val qs = (max(soloOpenT - 1f, p - 1f) * 0.5f).coerceIn(0f, 0.06f)
                     applyStack(sv, min(soloOpenT, aOf(p)), qs)
-                } else applyStack(sv, aOf(p), qOf(p))
+                } else applyStack(sv, aOf(p), qOf(p), bOf(p))
             }
         } catch (t: Throwable) { once("applyFail") { log("applyState gagal: $t") } }
     }
@@ -1752,6 +1795,65 @@ class MainHook : IXposedHookLoadPackage {
         }
         return out
     }
+
+    // tumpukan belakang gaya iOS (sama dengan yang dipakai applyIosStackStyle)
+    private fun placeIosBack(
+        out: StateLayout, from: Int, base: Float, limit: Float, minPeek: Float, scaleStep: Float
+    ) {
+        val rest = out.bottom.size - from
+        if (rest <= 0) return
+        val room = (limit - base).coerceAtLeast(minPeek * rest)
+        val peek = (room / rest).coerceIn(minPeek, minPeek * 2.4f)
+        for (j in 0 until rest) {
+            val i = from + j
+            out.bottom[i] = (base + peek * (j + 1)).coerceAtMost(limit)
+            out.scale[i] = (1f - scaleStep * (j + 1) * 1.4f).coerceAtLeast(0.80f)
+            out.kind[i] = 1
+        }
+    }
+
+    // keadaan 2 (4 keadaan): kartu 1 duduk di posisi kartu penuh terakhir keadaan 3 (s3),
+    // kartu 2 dan seterusnya menumpuk di belakangnya
+    private fun layoutIosSingle(
+        s3: StateLayout, n: Int, limit: Float, minPeek: Float, scaleStep: Float
+    ): StateLayout {
+        val out = StateLayout(n)
+        var full = 1
+        for (i in 0 until n) if (s3.kind[i] == 0) full = i + 1
+        val base = s3.bottom[full - 1]
+        out.bottom[0] = base
+        out.scale[0] = 1f
+        out.kind[0] = 0
+        placeIosBack(out, 1, base, limit, minPeek, scaleStep)
+        return out
+    }
+
+    // tahap keadaan 2 -> 3: kartu bergerak berurutan dari layout 'from' ke 'to'
+    // (kartu 1 paling dulu, lalu kartu 2, lalu kartu 3; tumpukan belakang ikut maju bersama kartu terakhir)
+    private fun blendStage(from: StateLayout, to: StateLayout, b: Float, stagger: Float): StateLayout {
+        if (b <= 0.001f) return from
+        if (b >= 0.999f) return to
+        val n = from.bottom.size
+        val out = StateLayout(n)
+        val lag = stagger.coerceIn(0f, 0.8f)
+        var full = 1
+        for (i in 0 until n) if (to.kind[i] == 0) full = i + 1
+        for (i in 0 until n) {
+            val idx = min(i, full - 1)
+            val start = if (full > 1) lag * idx / (full - 1) else 0f
+            val t = ((b - start) / (1f - lag)).coerceIn(0f, 1f)
+            val e = t + (t * t * (3f - 2f * t) - t) * 0.5f
+            out.bottom[i] = from.bottom[i] + (to.bottom[i] - from.bottom[i]) * e
+            out.scale[i] = from.scale[i] + (to.scale[i] - from.scale[i]) * e
+            out.kind[i] = if (e < 0.5f) from.kind[i] else to.kind[i]
+        }
+        return out
+    }
+
+    // judul "Notification Center" baru muncul saat tahap tiga kartu (4 keadaan), jadi tidak
+    // melayang sendirian di atas satu kartu pada keadaan 2
+    private fun labelStageFade(): Float =
+        if (fourState()) ((bOf(progress) - 0.3f) / 0.6f).coerceIn(0f, 1f) else 1f
 
     // apakah 'full' kartu depan masih muat di atas garis bawah, dengan sisa ruang untuk tumpukan belakang
     private fun dockFits(
@@ -1988,7 +2090,7 @@ class MainHook : IXposedHookLoadPackage {
     // dengan jarak kecil, atas dipotong fade, kartu bawah menumpuk (dock) sampai daftar digulir.
     // Karet di ujung daftar (overPx) memakai efek pepat yang sama, baik untuk daftar yang bisa digulir maupun tidak.
     // Media player (splitMedia): kartunya TIDAK ikut tumpukan; di mode media saja (soloMedia) hanya kartu itu.
-    private fun applyStack(sv: View, a: Float, qIn: Float) {
+    private fun applyStack(sv: View, a: Float, qIn: Float, bStage: Float = 1f) {
         val q = qIn.coerceIn(0f, 1f)
         val dm = sv.resources.displayMetrics
         val d = dm.density
@@ -2101,7 +2203,7 @@ class MainHook : IXposedHookLoadPackage {
         val list2 = if (n <= Config.noStack2) {
             layoutList(hs, top2, Config.gap2Dp * d).takeIf { it.bottom[n - 1] <= bottom2 }
         } else null
-        val la = when {
+        val la3 = when {
             list2 != null -> list2
             Config.dockStack2 -> applyIosStackStyle(
                 hs, top2, Config.gap2Dp * d, bottom2, minPeek, step, Config.overlap2Dp * d
@@ -2116,6 +2218,11 @@ class MainHook : IXposedHookLoadPackage {
                 )
             }
         }
+
+        // v0.61: iOS stack style, keadaan 2 baru di depan keadaan 3 (la3)
+        val la = if (Config.dockStack2 && !soloMedia) {
+            blendStage(layoutIosSingle(la3, n, bottom2, minPeek, step), la3, bStage, Config.stagger)
+        } else la3
 
         val lb = layoutList(hs, smallTop, Config.gap3Dp * d)
 
@@ -2373,7 +2480,7 @@ class MainHook : IXposedHookLoadPackage {
         val mt = pillMediaT.coerceIn(0f, 1f)
 
         // "Notification Center": tidak tampil di mode media saja / bila dimatikan
-        val a1 = if (!Config.labels || soloMedia) 0f else ((a - 0.3f) / 0.5f).coerceIn(0f, 1f)
+        val a1 = if (!Config.labels || soloMedia) 0f else ((a - 0.3f) / 0.5f).coerceIn(0f, 1f) * labelStageFade()
         lc.visibility = if (a1 > 0.01f) View.VISIBLE else View.INVISIBLE
         lc.alpha = a1
         lc.setTextSize(TypedValue.COMPLEX_UNIT_SP, Config.labelSp)
