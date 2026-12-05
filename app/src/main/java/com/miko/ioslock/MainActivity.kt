@@ -464,17 +464,19 @@ class MainActivity : Activity() {
         val card = cardView(this, pal)
 
         // ---- "Notification style": pilihan muncul ke bawah saat judulnya diketuk ----
-        val checkA = IconView(this, IconView.CHECK, pal.accent)
-        val checkB = IconView(this, IconView.CHECK, pal.accent)
-        var ios = AppPrefs.dockIos(this)
+        val checkOrig = IconView(this, IconView.CHECK, pal.accent)
+        val checkS1 = IconView(this, IconView.CHECK, pal.accent)
+        val checkS2 = IconView(this, IconView.CHECK, pal.accent)
+        var preset = AppPrefs.stackPreset(this)
         fun refresh() {
-            checkA.visibility = if (ios) View.INVISIBLE else View.VISIBLE
-            checkB.visibility = if (ios) View.VISIBLE else View.INVISIBLE
+            checkOrig.visibility = if (preset == 0) View.VISIBLE else View.INVISIBLE
+            checkS1.visibility = if (preset == 1) View.VISIBLE else View.INVISIBLE
+            checkS2.visibility = if (preset == 2) View.VISIBLE else View.INVISIBLE
         }
-        fun pick(v: Boolean) {
-            if (ios == v) return
-            ios = v
-            AppPrefs.setDockIos(this, v)
+        fun pick(v: Int) {
+            if (preset == v) return
+            preset = v
+            AppPrefs.setStackPreset(this, v)
             refresh()
             scheduleApply(true)
         }
@@ -483,9 +485,11 @@ class MainActivity : Activity() {
         options.orientation = LinearLayout.VERTICAL
         options.setPaddingRelative(dp(12), 0, dp(12), dp(8))
         options.visibility = View.GONE
-        options.addView(styleOption(IconView.PILL, s("style_original"), s("style_original_desc"), checkA) { pick(false) })
+        options.addView(styleOption(IconView.PILL, s("style_original"), s("style_original_desc"), checkOrig) { pick(0) })
         options.addView(dividerView(this, pal, 46))
-        options.addView(styleOption(IconView.STACK, s("style_ios"), s("style_ios_desc"), checkB) { pick(true) })
+        options.addView(styleOption(IconView.STACK, s("style_ios"), s("style_ios_desc"), checkS1) { pick(1) })
+        options.addView(dividerView(this, pal, 46))
+        options.addView(styleOption(IconView.STACK, s("style_stack2"), s("style_stack2_desc"), checkS2) { pick(2) })
         refresh()
 
         card.addView(

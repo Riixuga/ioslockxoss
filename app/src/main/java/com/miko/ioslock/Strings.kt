@@ -39,8 +39,24 @@ object AppPrefs {
     fun showNotifCenter(c: Context): Boolean = sp(c).getBoolean("show_notif_center", true)
     fun setShowNotifCenter(c: Context, v: Boolean) { sp(c).edit().putBoolean("show_notif_center", v).apply() }
 
-    fun dockIos(c: Context): Boolean = sp(c).getBoolean("dock_ios", false)
-    fun setDockIos(c: Context, v: Boolean) { sp(c).edit().putBoolean("dock_ios", v).apply() }
+    // preset gaya tumpukan notifikasi: 0 = Original, 1 = Stack 1 (bekas iOS stack style), 2 = Stack 2
+    fun stackPreset(c: Context): Int {
+        val s = sp(c)
+        if (!s.contains("stack_preset")) {
+            val old = s.getBoolean("dock_ios", false)
+            s.edit().putInt("stack_preset", if (old) 1 else 0).apply()
+        }
+        return s.getInt("stack_preset", 0).coerceIn(0, 2)
+    }
+    fun setStackPreset(c: Context, v: Int) {
+        val nv = v.coerceIn(0, 2)
+        sp(c).edit().putInt("stack_preset", nv).putBoolean("dock_ios", nv != 0).apply()
+    }
+    fun dockIos(c: Context): Boolean = stackPreset(c) != 0
+    fun setDockIos(c: Context, v: Boolean) {
+        if (v) { if (stackPreset(c) == 0) setStackPreset(c, 1) }
+        else setStackPreset(c, 0)
+    }
 
     fun pillBounceOn(c: Context): Boolean = sp(c).getBoolean("pill_bounce_on", true)
     fun setPillBounceOn(c: Context, v: Boolean) { sp(c).edit().putBoolean("pill_bounce_on", v).apply() }
@@ -145,11 +161,17 @@ object Strings {
             "Kartu dalam daftar sederhana",
             "بطاقات في قائمة بسيطة"
         ),
-        "style_ios" to arrayOf("iOS stack style", "Tumpuk gaya iOS", "تجميع بأسلوب iOS"),
+        "style_ios" to arrayOf("Stack 1", "Stack 1", "Stack 1"),
         "style_ios_desc" to arrayOf(
             "Notifications stack from the first card to the last",
             "Notifikasi menumpuk dari kartu pertama sampai terakhir",
             "تتكدّس الإشعارات من البطاقة الأولى حتى الأخيرة"
+        ),
+        "style_stack2" to arrayOf("Stack 2", "Stack 2", "Stack 2"),
+        "style_stack2_desc" to arrayOf(
+            "Stack preset 2 (based on Stack 1)",
+            "Preset tumpuk 2 (berbasis Stack 1)",
+            "إعداد تجميع 2 (بناءً على Stack 1)"
         ),
         "bounce_effect_desc" to arrayOf(
             "Choose which bounce parts stay on.",
