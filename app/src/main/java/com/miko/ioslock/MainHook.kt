@@ -314,7 +314,7 @@ class MainHook : IXposedHookLoadPackage {
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
         val cl = lpparam.classLoader
-        log("v0.61 loaded into SystemUI")
+        log("v0.62 loaded into SystemUI")
 
         val clockHelper = "com.transsion.keyguard.clock.KeyguardClockHelper"
         val clockInteractor = "com.transsion.keyguard.clock.domain.interactor.KeyguardClockInteractor"
@@ -1818,9 +1818,10 @@ class MainHook : IXposedHookLoadPackage {
         s3: StateLayout, n: Int, limit: Float, minPeek: Float, scaleStep: Float
     ): StateLayout {
         val out = StateLayout(n)
-        var full = 1
-        for (i in 0 until n) if (s3.kind[i] == 0) full = i + 1
-        val base = s3.bottom[full - 1]
+        // state 1: kartu 1 (notif terbaru) duduk di posisi kartu ke-3 (index 2),
+        // bukan di posisi kartu terakhir penuh; kartu 2 dan seterusnya menumpuk di belakangnya
+        val targetIdx = if (n >= 3) 2 else if (n >= 2) 1 else 0
+        val base = s3.bottom[targetIdx]
         out.bottom[0] = base
         out.scale[0] = 1f
         out.kind[0] = 0
