@@ -320,7 +320,7 @@ const val CHAIN_BACK_STAGGER = 0.10f
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
         val cl = lpparam.classLoader
-        log("v0.65 loaded into SystemUI")
+        log("v0.67 loaded into SystemUI")
 
         val clockHelper = "com.transsion.keyguard.clock.KeyguardClockHelper"
         val clockInteractor = "com.transsion.keyguard.clock.domain.interactor.KeyguardClockInteractor"
@@ -1845,16 +1845,29 @@ const val CHAIN_BACK_STAGGER = 0.10f
         }
     }
 
-    // keadaan 2 (4 keadaan): kartu 1 duduk di posisi kartu penuh terakhir keadaan 3 (s3),
-    // kartu 2 dan seterusnya menumpuk di belakangnya
+    // keadaan 2 (Stack 1 & 2): kartu 1 duduk di posisi kartu ke-3 (index 2) pada tata letak tiga kartu (s3),
+    // kartu 2 dan seterusnya menumpuk di belakangnya.
+    // v0.67: kalau kartunya kurang dari 3, posisi kartu ke-3 dihitung dari daftar datar (kartu yang tidak
+    // ada dianggap setinggi kartu terakhir). Jadi kartu 1 TIDAK naik walau jumlah notifikasi berkurang,
+    // posisinya sama persis dengan saat ada 3 kartu atau lebih.
     private fun layoutIosSingle(
-        s3: StateLayout, n: Int, limit: Float, minPeek: Float, scaleStep: Float
+        s3: StateLayout, hs: FloatArray, top: Float, gap: Float, n: Int,
+        limit: Float, minPeek: Float, scaleStep: Float
     ): StateLayout {
         val out = StateLayout(n)
-        // state 1: kartu 1 (notif terbaru) duduk di posisi kartu ke-3 (index 2),
-        // bukan di posisi kartu terakhir penuh; kartu 2 dan seterusnya menumpuk di belakangnya
-        val targetIdx = if (n >= 3) 2 else if (n >= 2) 1 else 0
-        val base = s3.bottom[targetIdx]
+        val base = if (n >= 3) {
+            s3.bottom[2]
+        } else {
+            val hRef = hs[n - 1]
+            var y = top
+            for (i in 0 until 3) {
+                y += if (i < n) hs[i] else hRef
+                if (i < 2) y += gap
+            }
+            // tumpukan belakang (kalau ada) tetap harus muat di atas garis bawah
+            val maxBase = max(limit - (if (n > 1) minPeek else 0f), top + hs[0])
+            min(y, maxBase)
+        }
         out.bottom[0] = base
         out.scale[0] = 1f
         out.kind[0] = 0
@@ -2313,8 +2326,10 @@ const val CHAIN_BACK_STAGGER = 0.10f
 
         // v0.61: iOS stack style. Stack 1 (3 keadaan) langsung pakai layoutIosSingle (iOS) agar
         // tumpukan saat swipe tetap bergaya iOS; Stack 2 (4 keadaan) blend single -> dock.
+        // v0.67: layoutIosSingle sekarang menerima hs/top/gap supaya posisi kartu 1 tetap sama
+        // walau kartunya kurang dari 3.
         val la = if (Config.dockStack2 && !soloMedia) {
-    layoutIosSingle(la3, n, bottom2, minPeek, step)
+    layoutIosSingle(la3, hs, top2, Config.gap2Dp * d, n, bottom2, minPeek, step)
 } else la3
 
         val lb = layoutList(hs, smallTop, Config.gap3Dp * d)
