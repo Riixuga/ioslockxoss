@@ -83,6 +83,10 @@ class MainHook : IXposedHookLoadPackage {
 
         // v0.61: iOS stack style punya 4 keadaan. Jarak geser (dp) untuk tahap keadaan 2 -> 3
         const val STAGE_MID_DP = 100f
+        // v0.68: gaya tumpukan. Stack 1 = iOS 26 (rata), Stack 2 = iOS 18 (tepi mengintip + judul di bawah kartu 1)
+        const val IOS18_PEEK_DP = 7f          // tebal tiap tepi tumpukan di bawah kartu depan
+        const val IOS18_SCALE_STEP = 0.045f   // tiap tepi lebih sempit sekian dari kartu di depannya
+        const val IOS18_LABEL_PAD_DP = 6f     // jarak judul ke kartu 1 dan ke kartu 2
 
 // v0.66: Stack 1 & 2. 1f = kartu mulai bergerak setelah ada gap penuh (persis kartu 4-5 dulu).
 // Kalau kartu belakang terasa telat membuka, turunkan ke 0.7f
@@ -320,7 +324,7 @@ const val CHAIN_BACK_STAGGER = 0.10f
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
         val cl = lpparam.classLoader
-        log("v0.67 loaded into SystemUI")
+        log("v0.68 loaded into SystemUI")
 
         val clockHelper = "com.transsion.keyguard.clock.KeyguardClockHelper"
         val clockInteractor = "com.transsion.keyguard.clock.domain.interactor.KeyguardClockInteractor"
@@ -895,7 +899,10 @@ const val CHAIN_BACK_STAGGER = 0.10f
     // 0 = pil, 1 = kartu 1 + tumpukan, 2 = tiga kartu + tumpukan, 3 = daftar penuh
     private fun fourState(): Boolean = Config.dockStack2 && Config.stack4State && !soloMedia
     private fun maxProg(): Float = if (fourState()) 3f else 2f
-
+    // v0.68: Stack 1 = iOS 26 (3 keadaan), Stack 2 = iOS 18 (4 keadaan)
+    private fun ios18Style(): Boolean = fourState()
+    private fun ios26Style(): Boolean = Config.dockStack2 && !Config.stack4State && !soloMedia
+    
     private fun aOf(p: Float): Float = min(p, 1f)
     // tahap keadaan 2 -> 3 (hanya 4 keadaan)
     private fun bOf(p: Float): Float = if (fourState()) (p - 1f).coerceIn(0f, 1f) else 1f
@@ -1739,6 +1746,41 @@ const val CHAIN_BACK_STAGGER = 0.10f
         return out
     }
 
+    // v0.68 iOS 26: semua kartu belakang duduk persis di balik kartu depan (rata, ukuran sama)
+    private fun placeIosFlat(out: StateLayout, from: Int, base: Float) {
+        for (i in from until out.bottom.size) {
+            out.bottom[i] = base
+            out.scale[i] = 1f
+            out.kind[i] = 1
+        }
+    }
+
+    // v0.68 iOS 18: kartu belakang terselip di bawah kartu depan, hanya 2 tepi tipis yang terlihat
+    private fun placeIos18Back(out: StateLayout, from: Int, base: Float, d: Float) {
+        for (i in from until out.bottom.size) {
+            val j = min(i - from + 1, 2)
+            out.bottom[i] = base + IOS18_PEEK_DP * d * j
+            out.scale[i] = 1f - IOS18_SCALE_STEP * j
+            out.kind[i] = 1
+        }
+    }
+
+    // v0.68 iOS 18: daftar penuh dengan ruang judul di antara kartu 1 dan kartu 2
+    private fun layoutListLabel(hs: FloatArray, top: Float, gap: Float, extra: Float): StateLayout {
+        val n = hs.size
+        val out = StateLayout(n)
+        var y = top
+        for (i in 0 until n) {
+            y += hs[i]
+            out.bottom[i] = y
+            out.scale[i] = 1f
+            out.kind[i] = 0
+            y += gap
+            if (i == 0) y += extra
+        }
+        return out
+    }
+
     // keadaan 2: semua kartu di belakang kartu penuh terakhir diam tepat di belakangnya dan hanya mengintip
     // sedikit ('peek') ke bawah, berapa pun jumlah kartunya (tidak bertingkat makin ke bawah).
     // Kartu belakang pertama 88% peek, kedua 98%, sisanya (dan kartu terakhir) 100%: terlihat satu tepi tumpukan
@@ -1852,7 +1894,7 @@ const val CHAIN_BACK_STAGGER = 0.10f
     // posisinya sama persis dengan saat ada 3 kartu atau lebih.
     private fun layoutIosSingle(
         s3: StateLayout, hs: FloatArray, top: Float, gap: Float, n: Int,
-        limit: Float, minPeek: Float, scaleStep: Float
+        limit: Float, minPeek: Float, scaleStep: Float, d: Float
     ): StateLayout {
         val out = StateLayout(n)
         val base = if (n >= 3) {
@@ -1871,7 +1913,11 @@ const val CHAIN_BACK_STAGGER = 0.10f
         out.bottom[0] = base
         out.scale[0] = 1f
         out.kind[0] = 0
-        placeIosBack(out, 1, base, limit, minPeek, scaleStep)
+                when {
+            ios26Style() -> placeIosFlat(out, 1, base)
+            ios18Style() -> placeIos18Back(out, 1, base, d)
+            else -> placeIosBack(out, 1, base, limit, minPeek, scaleStep)
+        }
         return out
     }
 
@@ -1899,8 +1945,14 @@ const val CHAIN_BACK_STAGGER = 0.10f
 
     // judul "Notification Center" baru muncul saat tahap tiga kartu (4 keadaan), jadi tidak
     // melayang sendirian di atas satu kartu pada keadaan 2
-    private fun labelStageFade(): Float =
-    if (fourState()) ((qOf(progress) - 0.4f) / 0.4f).coerceIn(0f, 1f) else 1f
+        private fun labelStageFade(): Float = when {
+        // iOS 18: judul muncul begitu tumpukan mulai terbuka
+        ios18Style() -> ((qOf(progress) - 0.08f) / 0.30f).coerceIn(0f, 1f)
+        // iOS 26: tidak ada judul di atas kartu tunggal, muncul saat kartu mulai memisah
+        ios26Style() -> ((qOf(progress) - 0.04f) / 0.26f).coerceIn(0f, 1f)
+        fourState() -> ((qOf(progress) - 0.4f) / 0.4f).coerceIn(0f, 1f)
+        else -> 1f
+    }
 
     // apakah 'full' kartu depan masih muat di atas garis bawah, dengan sisa ruang untuk tumpukan belakang
     private fun dockFits(
@@ -2329,10 +2381,14 @@ const val CHAIN_BACK_STAGGER = 0.10f
         // v0.67: layoutIosSingle sekarang menerima hs/top/gap supaya posisi kartu 1 tetap sama
         // walau kartunya kurang dari 3.
         val la = if (Config.dockStack2 && !soloMedia) {
-    layoutIosSingle(la3, hs, top2, Config.gap2Dp * d, n, bottom2, minPeek, step)
+    layoutIosSingle(la3, hs, top2, Config.gap2Dp * d, n, bottom2, minPeek, step, d)
 } else la3
 
-        val lb = layoutList(hs, smallTop, Config.gap3Dp * d)
+                val lb = if (ios18Style()) {
+            val lblH = labelCenter?.height?.takeIf { it > 0 }?.toFloat() ?: (26f * d)
+            val g3 = Config.gap3Dp * d
+            layoutListLabel(hs, smallTop, g3, max(0f, lblH + 2f * IOS18_LABEL_PAD_DP * d - g3))
+        } else layoutList(hs, smallTop, Config.gap3Dp * d)
 
         scrollMaxPx = max(0f, lb.bottom[n - 1] - limit)
         if (q < 0.999f) scrollY = 0f
@@ -2402,6 +2458,9 @@ const val CHAIN_BACK_STAGGER = 0.10f
         if (verbose) sb.append("n=$n q=${"%.2f".format(q)} scroll=${scroll.toInt()}/${scrollMaxPx.toInt()}")
 
         var rightEdge = 0f
+        var c0Top = 0f
+        var c0Bottom = 0f
+        val ios26 = ios26Style()
         for (i in 0 until n) {
             val card = cards[i].first
             val baseY = cards[i].second
@@ -2450,6 +2509,11 @@ const val CHAIN_BACK_STAGGER = 0.10f
             }
 
             val centerQ = if (sqTop != 0f) smallTop + (center - smallTop) * (1f - sqTop) else center
+            if (i == 0) {
+                val cy0 = centerQ + slide
+                c0Top = cy0 - real * sy / 2f
+                c0Bottom = cy0 + real * sy / 2f
+            }
             val wy = baseY + (centerQ + slide - naturalCenter)
             val wz = baseZ + (n - i) * 3f * d
 
@@ -2472,7 +2536,15 @@ const val CHAIN_BACK_STAGGER = 0.10f
             card.scaleX = sx
             card.scaleY = sy
             if (morphing) applyMorph(card, pg[2], pg[3], s, s * cs, ea, real) else clearMorph(card)
-            applyCardFade(card, openFadeOf(i, n, a, opens))
+            var vis = openFadeOf(i, n, a, opens)
+            if (ios26 && i >= 1) {
+                // iOS 26: kartu belakang tersembunyi di balik kartu depan, baru terlihat saat memisah darinya.
+                // Tumpukan bawah daftar (q mendekati 1) selalu terlihat.
+                val sep = bottoms[i] - bottoms[i - 1]
+                val keep = ((q - 0.85f) / 0.15f).coerceIn(0f, 1f)
+                vis *= if (a < 0.999f) 0f else max((sep / (24f * d)).coerceIn(0f, 1f), keep)
+            }
+            applyCardFade(card, vis)
 
             run {
                 val csy = center + slide
@@ -2486,6 +2558,7 @@ const val CHAIN_BACK_STAGGER = 0.10f
             rowState[card] = floatArrayOf(baseY, wy, baseZ, wz, appliedWx)
         }
 
+        if (ios26 || ios18Style()) anchorLabel(sv, c0Top, c0Bottom, smallTop, n, d)
         val gapCenter = if (rightEdge > 0f && rightEdge < dm.widthPixels - 8f * d) {
             (rightEdge + dm.widthPixels) / 2f
         } else dm.widthPixels - 6f * d
@@ -2635,6 +2708,27 @@ const val CHAIN_BACK_STAGGER = 0.10f
         labelCount?.let { it.alpha = 0f; it.visibility = View.INVISIBLE }
         hidePill(fadePill)
         hideSlider()
+    }
+
+    // v0.68: judul "Notification Center" mengikuti kartu 1
+    // iOS 26: menempel di atas kartu 1 (ikut naik saat tumpukan terbuka, tetap di garis atas saat digulir)
+    // iOS 18: di bawah kartu 1, kartu 2 dst di bawah judul, ikut tergulir bersama daftar
+    private fun anchorLabel(sv: View, top0: Float, bottom0: Float, smallTop: Float, n: Int, d: Float) {
+        val lc = labelCenter ?: return
+        val root = sv.rootView as? ViewGroup ?: return
+        if (lc.parent !== root) return
+        val rl = IntArray(2)
+        root.getLocationOnScreen(rl)
+        val hc = if (lc.height > 0) lc.height.toFloat() else 26f * d
+        if (ios18Style()) {
+            val y = bottom0 + IOS18_LABEL_PAD_DP * d
+            lc.translationY = y - rl[1]
+            // hilang saat tergulir melewati garis atas daftar; tanpa kartu 2 tidak ada judul
+            val fadeTop = ((y + hc - smallTop) / hc).coerceIn(0f, 1f)
+            lc.alpha = lc.alpha * fadeTop * (if (n >= 2) 1f else 0f)
+        } else {
+            lc.translationY = max(top0, smallTop) - rl[1] - hc - 6f * d
+        }
     }
 
     // ---- pil kaca di belakang "N Notifications" ----
