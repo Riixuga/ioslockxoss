@@ -567,7 +567,10 @@ class MainHook : IXposedHookLoadPackage {
     private fun shouldUnlimit(): Boolean = Config.gesture && Config.unlimit && onKeyguardState()
 
     // "1" = jam biasa (kecil), "0" = jam tinggi
-    private fun desiredGear(): String = if (qOf(progress) >= Config.gearAt) "1" else "0"
+    private fun desiredGear(): String {
+    val gq = if (fourState()) progress - 2f else qOf(progress)
+    return if (gq >= Config.gearAt) "1" else "0"
+}
 
     private fun ensureGear(ctx: Context) {
         if (!Config.gearForce) return
@@ -890,31 +893,27 @@ class MainHook : IXposedHookLoadPackage {
     private fun aOf(p: Float): Float = min(p, 1f)
     // tahap keadaan 2 -> 3 (hanya 4 keadaan)
     private fun bOf(p: Float): Float = if (fourState()) (p - 1f).coerceIn(0f, 1f) else 1f
-    private fun qOf(p: Float): Float = (p - (maxProg() - 1f)).coerceIn(0f, 1.06f)
+    private fun qOf(p: Float): Float =
+    if (fourState()) {
+        if (p <= 3f) ((p - 1f) / 2f).coerceIn(0f, 1f)
+        else (1f + (p - 3f)).coerceIn(1f, 1.06f)
+    } else (p - (maxProg() - 1f)).coerceIn(0f, 1.06f)
 
     private fun progressToDist(p: Float): Float {
-        val l1 = Config.rangeDp
-        val l2 = Config.stage2Dp
-        if (!fourState()) return if (p <= 1f) p * l1 else l1 + (p - 1f) * l2
-        val lm = STAGE_MID_DP
-        return when {
-            p <= 1f -> p * l1
-            p <= 2f -> l1 + (p - 1f) * lm
-            else -> l1 + lm + (p - 2f) * l2
-        }
-    }
+    val l1 = Config.rangeDp
+    val l2 = Config.stage2Dp
+    if (!fourState()) return if (p <= 1f) p * l1 else l1 + (p - 1f) * l2
+    val span = STAGE_MID_DP + l2
+    return if (p <= 1f) p * l1 else l1 + (p - 1f) * 0.5f * span
+}
 
     private fun distToProgress(d: Float): Float {
-        val l1 = Config.rangeDp
-        val l2 = Config.stage2Dp
-        if (!fourState()) return if (d <= l1) d / l1 else 1f + (d - l1) / l2
-        val lm = STAGE_MID_DP
-        return when {
-            d <= l1 -> d / l1
-            d <= l1 + lm -> 1f + (d - l1) / lm
-            else -> 2f + (d - l1 - lm) / l2
-        }
-    }
+    val l1 = Config.rangeDp
+    val l2 = Config.stage2Dp
+    if (!fourState()) return if (d <= l1) d / l1 else 1f + (d - l1) / l2
+    val span = STAGE_MID_DP + l2
+    return if (d <= l1) d / l1 else 1f + 2f * (d - l1) / span
+}
 
     // total jarak geser (dp) sampai keadaan terakhir
     private fun totalDistDp(): Float =
@@ -1882,7 +1881,7 @@ class MainHook : IXposedHookLoadPackage {
     // judul "Notification Center" baru muncul saat tahap tiga kartu (4 keadaan), jadi tidak
     // melayang sendirian di atas satu kartu pada keadaan 2
     private fun labelStageFade(): Float =
-        if (fourState()) ((bOf(progress) - 0.3f) / 0.6f).coerceIn(0f, 1f) else 1f
+    if (fourState()) ((qOf(progress) - 0.4f) / 0.4f).coerceIn(0f, 1f) else 1f
 
     // apakah 'full' kartu depan masih muat di atas garis bawah, dengan sisa ruang untuk tumpukan belakang
     private fun dockFits(
@@ -2251,12 +2250,8 @@ class MainHook : IXposedHookLoadPackage {
         // v0.61: iOS stack style. Stack 1 (3 keadaan) langsung pakai layoutIosSingle (iOS) agar
         // tumpukan saat swipe tetap bergaya iOS; Stack 2 (4 keadaan) blend single -> dock.
         val la = if (Config.dockStack2 && !soloMedia) {
-            if (fourState()) {
-                blendStage(layoutIosSingle(la3, n, bottom2, minPeek, step), la3, bStage, Config.stagger)
-            } else {
-                layoutIosSingle(la3, n, bottom2, minPeek, step)
-            }
-        } else la3
+    layoutIosSingle(la3, n, bottom2, minPeek, step)
+} else la3
 
         val lb = layoutList(hs, smallTop, Config.gap3Dp * d)
 
