@@ -84,6 +84,12 @@ class MainHook : IXposedHookLoadPackage {
         // v0.61: iOS stack style punya 4 keadaan. Jarak geser (dp) untuk tahap keadaan 2 -> 3
         const val STAGE_MID_DP = 100f
 
+// v0.66: Stack 1 & 2. 1f = kartu mulai bergerak setelah ada gap penuh (persis kartu 4-5 dulu).
+// Kalau kartu belakang terasa telat membuka, turunkan ke 0.7f
+const val CHAIN_CLEAR = 1f
+// jeda antar kartu tumpukan belakang saat membuka (0 = serentak)
+const val CHAIN_BACK_STAGGER = 0.10f
+
         // jenis geser karet pada pil
         const val RUBBER_NONE = 0
         const val RUBBER_H = 1   // horizontal: satu halaman, atau sudah di ujung halaman
@@ -1902,11 +1908,69 @@ class MainHook : IXposedHookLoadPackage {
         return t + (t * t * (3f - 2f * t) - t) * 0.5f
     }
 
-    private fun composeStack(
+    // v0.66: Stack 1 & 2. Kartu 2 dst. tidak langsung ikut kartu 1. Tiap kartu diam kecil di tumpukan
+    // sampai kartu di depannya naik dan ada sedikit gap, baru kartu itu membesar dan ikut naik.
+    // Kartu tumpukan paling belakang (posisi akhirnya di dasar daftar) tetap kecil di belakang kartu
+    // di depannya dan baru membuka di akhir, mengikuti kartu terakhir yang bergerak.
+    private fun composeChain(
+        la: StateLayout, lb: StateLayout, a: Float, q: Float, openStagger: Float, origin: Float,
+        outBottom: FloatArray, outScale: FloatArray, outOpen: FloatArray, outFinal: FloatArray,
+        hs: FloatArray, gapA: Float
+    ) {
+        val n = outBottom.size
+        var prev = la.bottom[0] + (lb.bottom[0] - la.bottom[0]) * q
+        outBottom[0] = prev
+        outScale[0] = 1f + (lb.scale[0] - 1f) * q
+
+        var drive = q
+        var back = 0
+        for (i in 1 until n) {
+            val aI = la.bottom[i]
+            val bI = lb.bottom[i]
+            val travel = aI - bI
+            val reach = hs[i] * la.scale[i] * CHAIN_CLEAR + gapA
+            val dB = bI - lb.bottom[i - 1]
+            val grow = dB - reach
+            val u: Float
+            if (travel > 0.5f && dB >= hs[i] * lb.scale[i] && travel + grow > 1f) {
+                // menunggu sampai kartu di depannya naik dan ada gap, lalu ikut naik dan membesar
+                prev = min(aI, (travel * (prev + reach) + grow * aI) / (travel + grow))
+                u = ((aI - prev) / travel).coerceIn(0f, 1.1f)
+                drive = u
+                back = 0
+            } else {
+                // tumpukan belakang: tetap kecil di belakang, baru membuka mengikuti kartu terakhir
+                val st = min(CHAIN_BACK_STAGGER * back, 0.6f)
+                back++
+                val t = ((drive - st) / (1f - st)).coerceIn(0f, 1.1f)
+                u = if (t <= 1f) t + (t * t * (3f - 2f * t) - t) * 0.5f else t
+                prev = aI + (bI - aI) * u
+            }
+            outBottom[i] = prev
+            outScale[i] = la.scale[i] + (lb.scale[i] - la.scale[i]) * u
+        }
+
+        for (i in 0 until n) outFinal[i] = outBottom[i]
+        for (i in 0 until n) outOpen[i] = 1f
+        if (a < 1f) {
+            for (i in 0 until n) {
+                val aI = if (i == 0) (a * Config.firstSpeed.coerceIn(1f, 5f)).coerceAtMost(1f) else a
+                val ea = openProgress(i, n, aI, openStagger)
+                outOpen[i] = ea
+                outBottom[i] = origin + (outBottom[i] - origin) * ea
+            }
+        }
+    }
+
+        private fun composeStack(
         la: StateLayout, lb: StateLayout, a: Float, q: Float, stagger: Float,
         openStagger: Float, origin: Float, outBottom: FloatArray, outScale: FloatArray, outOpen: FloatArray,
         outFinal: FloatArray, hs: FloatArray, gapA: Float
     ) {
+        if (Config.dockStack2 && !soloMedia) {
+            composeChain(la, lb, a, q, openStagger, origin, outBottom, outScale, outOpen, outFinal, hs, gapA)
+            return
+        }
         val n = outBottom.size
         val lag = stagger.coerceIn(0f, 0.8f)
         val m = n - 1
