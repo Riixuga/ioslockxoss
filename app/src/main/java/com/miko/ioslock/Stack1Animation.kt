@@ -8,12 +8,20 @@ import kotlin.math.min
  * Semua tata letak dan animasi kartu notifikasi untuk Stack 1 ada di file ini, jadi bisa diubah
  * tanpa menyentuh MainHook atau gaya lain.
  *
- * - keadaan 2: kartu 1 duduk di posisi kartu ke-3, kartu sisanya rata persis di belakangnya
- *   (tidak terlihat, muncul satu per satu saat kartu di depannya naik).
+ * - keadaan 2: kartu 1 duduk di posisi kartu ke-3, kartu lama mengintip ke bawah di baliknya
+ *   seperti dek kartu (tiap kartu lebih rendah dan lebih kecil), jadi tumpukan sudah terlihat
+ *   sebelum dibuka. Kartu depan naik secukupnya supaya kartu paling belakang tetap di garis merah.
  * - keadaan 3: daftar penuh dengan jarak kecil, mengalir ke bawah dari garis atas daftar.
+ * - membuka tumpukan: kartu 1 naik dari pil, lalu kartu 2 dst. tumbuh keluar dari baliknya.
  * - garis merah (StackMetrics.limit2 / limit3): tidak ada kartu yang turun melewatinya.
  */
 object Stack1Animation : StackAnimation {
+
+    /**
+     * Seberapa jauh animasi buka kartu 1 berjalan (0..1) sebelum kartu 2 dst. mulai keluar
+     * dari balik kartu 1. Naikkan untuk jeda lebih lama, turunkan agar lebih serempak.
+     */
+    private const val GROW_DELAY = 0.35f
 
     override val backStyle = StackBackStyle.FLAT
 
@@ -41,13 +49,20 @@ object Stack1Animation : StackAnimation {
             val maxBase = maxOfLine(m.limit2 - (if (n > 1) m.minPeek else 0f), m.top2 + m.hs[0])
             min(y, maxBase)
         }
-        out.bottom[0] = base
+        // kartu lama mengintip ke bawah di balik kartu depan: tiap level lebih rendah dan
+        // lebih kecil, dan kartu depan naik secukupnya supaya level paling bawah tetap di garis merah
+        val peek = STACK1_PEEK_DP * m.density
+        val levels = min(n - 1, STACK1_PEEK_MAX)
+        var front = min(base, m.limit2 - peek * levels)
+        if (front < m.top2 + m.hs[0]) front = base
+
+        out.bottom[0] = front
         out.scale[0] = 1f
         out.kind[0] = 0
-        // iOS 26: kartu belakang rata persis di balik kartu depan, baru terlihat saat memisah
         for (i in 1 until n) {
-            out.bottom[i] = base
-            out.scale[i] = 1f
+            val j = min(i, STACK1_PEEK_MAX)
+            out.bottom[i] = front + peek * j
+            out.scale[i] = (1f - STACK1_PEEK_SCALE * j).coerceAtLeast(0.88f)
             out.kind[i] = 1
         }
         clampToLine(out, m.limit2)
@@ -91,12 +106,21 @@ object Stack1Animation : StackAnimation {
             c.outFinal[i] = c.outBottom[i]
             c.outOpen[i] = 1f
         }
+        // ANIMASI BUKA (c.a: 0 -> 1)
+        // kartu 1 naik dari pil lebih dulu, lalu kartu 2 dst. tumbuh keluar dari balik kartu 1
+        // (tidak naik sendiri-sendiri dari dasar layar), seperti tumpukan kartu di video referensi.
         if (c.a < 1f) {
-            for (i in 0 until n) {
-                val aI = if (i == 0) (c.a * c.firstSpeed).coerceAtMost(1f) else c.a
-                val ea = openProgress(i, n, aI, c.openStagger)
-                c.outOpen[i] = ea
-                c.outBottom[i] = c.origin + (c.outBottom[i] - c.origin) * ea
+            val a0 = (c.a * c.firstSpeed).coerceAtMost(1f)
+            val e0 = openProgress(0, n, a0, c.openStagger)
+            val b0 = c.origin + (c.outFinal[0] - c.origin) * e0
+            c.outOpen[0] = e0
+            c.outBottom[0] = b0
+
+            val grow = smoothStep(((c.a - GROW_DELAY) / (1f - GROW_DELAY)).coerceIn(0f, 1f)) * e0
+            val front = c.outFinal[0]
+            for (i in 1 until n) {
+                c.outBottom[i] = b0 + (c.outFinal[i] - front) * grow
+                c.outOpen[i] = 1f
             }
         }
     }

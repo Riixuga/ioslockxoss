@@ -14,6 +14,14 @@ internal const val IOS18_PEEK_DP = 7f
 internal const val IOS18_SCALE_STEP = 0.045f
 internal const val IOS18_LABEL_PAD_DP = 6f
 
+// gaya Stack 1: kartu lama mengintip ke bawah di balik kartu depan seperti dek kartu,
+// berapa level yang terlihat, dan pengecilan tiap level
+internal const val STACK1_PEEK_DP = 18f
+internal const val STACK1_PEEK_MAX = 3
+internal const val STACK1_PEEK_SCALE = 0.03f
+// jarak (dp) antar kartu saat kartu belakang mulai terlihat (dipakai MainHook)
+internal const val STACK_SEP_FADE_DP = 18f
+
 // Stack 1 & 2: 1f = kartu mulai bergerak setelah ada gap penuh (persis kartu 4-5 dulu).
 // Kalau kartu belakang terasa telat membuka, turunkan ke 0.7f
 internal const val CHAIN_CLEAR = 1f

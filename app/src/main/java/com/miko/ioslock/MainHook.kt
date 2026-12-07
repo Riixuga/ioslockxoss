@@ -2103,11 +2103,12 @@ class MainHook : IXposedHookLoadPackage {
             if (morphing) applyMorph(card, pg[2], pg[3], s, s * cs, ea, real) else clearMorph(card)
             var vis = openFadeOf(i, n, a, opens)
             if (ios26 && i >= 1) {
-                // iOS 26: kartu belakang tersembunyi di balik kartu depan, baru terlihat saat memisah darinya.
-                // Tumpukan bawah daftar (q mendekati 1) selalu terlihat.
+                // Stack 1: kartu belakang terlihat selebar strip yang mengintip di bawah kartu depan
+                // (keadaan 2 punya strip, kartu lain menyusul saat memisah). Tumpukan bawah daftar
+                // (q mendekati 1) selalu terlihat.
                 val sep = bottoms[i] - bottoms[i - 1]
                 val keep = ((q - 0.85f) / 0.15f).coerceIn(0f, 1f)
-                vis *= if (a < 0.999f) 0f else max((sep / (24f * d)).coerceIn(0f, 1f), keep)
+                vis *= max((sep / (STACK_SEP_FADE_DP * d)).coerceIn(0f, 1f), keep)
             }
             applyCardFade(card, vis)
 
