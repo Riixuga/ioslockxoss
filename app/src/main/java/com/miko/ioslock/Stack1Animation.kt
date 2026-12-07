@@ -56,8 +56,9 @@ object Stack1Animation : StackAnimation {
 
     override fun state3(m: StackMetrics): StackLayout = plainList(m.hs, m.listTop, m.gap3)
 
-    // kartu 2 dan seterusnya bergerak bersama: begitu kartu 1 naik, kartu 2 "grow in" dan
-    // SEMUA kartu sesudahnya ikut tumbuh dengan cara yang sama (tanpa jeda bertingkat)
+    // kartu 2 dan seterusnya bergerak bersama: begitu kartu 1 mulai naik, SEMUA kartu sesudahnya
+    // langsung "grow in" dari balik kartu 1 dengan cara yang sama (tanpa menunggu kartu di
+    // depannya naik dulu, tanpa jeda bertingkat)
     override fun compose(c: StackCompose) {
         val n = c.outBottom.size
         if (n == 0) return
@@ -69,20 +70,9 @@ object Stack1Animation : StackAnimation {
         for (i in 1 until n) {
             val aI = c.la.bottom[i]
             val bI = c.lb.bottom[i]
-            val travel = aI - bI
-            val reach = c.hs[i] * c.la.scale[i] * CHAIN_CLEAR + c.gapA
-            val dB = bI - c.lb.bottom[i - 1]
-            val grow = dB - reach
-            val u: Float
-            if (travel > 0.5f && dB >= c.hs[i] * c.lb.scale[i] && travel + grow > 1f) {
-                // menunggu sampai kartu di depannya naik dan ada gap, lalu ikut naik dan membesar
-                prev = min(aI, (travel * (prev + reach) + grow * aI) / (travel + grow))
-                u = ((aI - prev) / travel).coerceIn(0f, 1.1f)
-            } else {
-                // kartu belakang: ikut kartu 2 (tanpa jeda), jadi growth-nya sama untuk semua
-                u = smoothStep(c.q)
-                prev = aI + (bI - aI) * u
-            }
+            // kartu belakang langsung tumbuh sejak awal, sama seperti kartu ke-5 dan seterusnya
+            val u = smoothStep(c.q)
+            prev = aI + (bI - aI) * u
             c.outBottom[i] = prev
             c.outScale[i] = c.la.scale[i] + (c.lb.scale[i] - c.la.scale[i]) * u
         }
