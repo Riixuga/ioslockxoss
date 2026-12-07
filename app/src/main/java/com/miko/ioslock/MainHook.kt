@@ -78,21 +78,11 @@ class MainHook : IXposedHookLoadPackage {
         const val PILL_PULL_DP = 10f
         const val PILL_PULL_STRETCH = 0.06f
 
-        // v0.59: keadaan 2, jarak maksimum (dp) tumpukan belakang mengintip di bawah kartu penuh terakhir
-        const val DOCK2_PEEK_DP = 17f
-
         // v0.61: iOS stack style punya 4 keadaan. Jarak geser (dp) untuk tahap keadaan 2 -> 3
         const val STAGE_MID_DP = 100f
-        // v0.68: gaya tumpukan. Stack 1 = iOS 26 (rata), Stack 2 = iOS 18 (tepi mengintip + judul di bawah kartu 1)
-        const val IOS18_PEEK_DP = 7f          // tebal tiap tepi tumpukan di bawah kartu depan
-        const val IOS18_SCALE_STEP = 0.045f   // tiap tepi lebih sempit sekian dari kartu di depannya
-        const val IOS18_LABEL_PAD_DP = 6f     // jarak judul ke kartu 1 dan ke kartu 2
-
-// v0.66: Stack 1 & 2. 1f = kartu mulai bergerak setelah ada gap penuh (persis kartu 4-5 dulu).
-// Kalau kartu belakang terasa telat membuka, turunkan ke 0.7f
-const val CHAIN_CLEAR = 1f
-// jeda antar kartu tumpukan belakang saat membuka (0 = serentak)
-const val CHAIN_BACK_STAGGER = 0.10f
+        // v0.69: tipe tata letak dan konstanta gaya tumpukan ada di StackAnimCore.kt, dan setiap
+        // gaya punya file animasinya sendiri: Stack1Animation.kt, Stack2Animation.kt,
+        // OriginalStackAnimation.kt
 
         // jenis geser karet pada pil
         const val RUBBER_NONE = 0
@@ -900,8 +890,9 @@ const val CHAIN_BACK_STAGGER = 0.10f
     private fun fourState(): Boolean = Config.dockStack2 && Config.stack4State && !soloMedia
     private fun maxProg(): Float = if (fourState()) 3f else 2f
     // v0.68: Stack 1 = iOS 26 (3 keadaan), Stack 2 = iOS 18 (4 keadaan)
-    private fun ios18Style(): Boolean = fourState()
-    private fun ios26Style(): Boolean = Config.dockStack2 && !Config.stack4State && !soloMedia
+    // v0.69: animasi kartu untuk gaya tumpukan yang aktif (file per gaya)
+    private fun stackAnimation(): StackAnimation =
+        stackAnimationFor(Config.dockStack2 && !soloMedia, Config.stack4State)
     
     private fun aOf(p: Float): Float = min(p, 1f)
     // tahap keadaan 2 -> 3 (hanya 4 keadaan)
@@ -1671,426 +1662,6 @@ const val CHAIN_BACK_STAGGER = 0.10f
         clipOrig.clear()
     }
 
-    // ---- tata letak tumpukan ----
-
-    private class StateLayout(n: Int) {
-        val bottom = FloatArray(n)
-        val scale = FloatArray(n)
-        val kind = IntArray(n)
-    }
-
-    private fun powf(b: Float, e: Int): Float = Math.pow(b.toDouble(), e.toDouble()).toFloat()
-
-    // jarak kumulatif pita ke-m di bawah kartu penuh terakhir (tiap pita lebih tipis dari pita di depannya)
-    private fun bandOffset(m: Int, peek: Float, decay: Float): Float {
-        if (m <= 0) return 0f
-        if (decay >= 0.999f) return m * peek
-        return peek * (1f - powf(decay, m)) / (1f - decay)
-    }
-
-    private fun layoutState(
-        baseYs: FloatArray, hs: FloatArray, top: Float, gap: Float,
-        maxFull: Int, maxBands: Int, limit: Float, minPeek: Float, maxFrac: Float,
-        decay: Float, scaleStep: Float
-    ): StateLayout {
-        val n = baseYs.size
-        val out = StateLayout(n)
-
-        fun spread(i: Int): Float = top + (baseYs[i] - baseYs[0]) + i * gap + hs[i]
-
-        var k = 0
-        for (i in 0 until min(maxFull.coerceAtLeast(1), n)) {
-            val bands = min(n - 1 - i, maxBands)
-            if (spread(i) + bandOffset(bands, minPeek, decay) <= limit) k = i + 1 else break
-        }
-        if (k < 1) k = 1
-        val lastIdx = k - 1
-        val lastBottom = spread(lastIdx)
-
-        val nb = min(n - k, maxBands)
-        var peek = minPeek
-        if (nb > 0) {
-            var minH = Float.MAX_VALUE
-            for (i in k until n) minH = min(minH, hs[i])
-            val room = (limit - lastBottom) / bandOffset(nb, 1f, decay)
-            peek = min(maxFrac * minH, room).coerceAtLeast(minPeek)
-        }
-
-        for (i in 0 until n) {
-            if (i < k) {
-                out.bottom[i] = spread(i)
-                out.scale[i] = 1f
-                out.kind[i] = 0
-            } else {
-                val j = i - lastIdx
-                val jj = min(j, maxBands)
-                out.bottom[i] = lastBottom + bandOffset(jj, peek, decay)
-                out.scale[i] = 1f - scaleStep * jj
-                out.kind[i] = if (j > maxBands) 2 else 1
-            }
-        }
-        return out
-    }
-
-    private fun layoutList(hs: FloatArray, top: Float, gap: Float): StateLayout {
-        val n = hs.size
-        val out = StateLayout(n)
-        var y = top
-        for (i in 0 until n) {
-            y += hs[i]
-            out.bottom[i] = y
-            out.scale[i] = 1f
-            out.kind[i] = 0
-            y += gap
-        }
-        return out
-    }
-
-    // v0.68 iOS 26: semua kartu belakang duduk persis di balik kartu depan (rata, ukuran sama)
-    private fun placeIosFlat(out: StateLayout, from: Int, base: Float) {
-        for (i in from until out.bottom.size) {
-            out.bottom[i] = base
-            out.scale[i] = 1f
-            out.kind[i] = 1
-        }
-    }
-
-    // v0.68 iOS 18: kartu belakang terselip di bawah kartu depan, hanya 2 tepi tipis yang terlihat
-    private fun placeIos18Back(out: StateLayout, from: Int, base: Float, d: Float) {
-        for (i in from until out.bottom.size) {
-            val j = min(i - from + 1, 2)
-            out.bottom[i] = base + IOS18_PEEK_DP * d * j
-            out.scale[i] = 1f - IOS18_SCALE_STEP * j
-            out.kind[i] = 1
-        }
-    }
-
-    // v0.68 iOS 18: daftar penuh dengan ruang judul di antara kartu 1 dan kartu 2
-    private fun layoutListLabel(hs: FloatArray, top: Float, gap: Float, extra: Float): StateLayout {
-        val n = hs.size
-        val out = StateLayout(n)
-        var y = top
-        for (i in 0 until n) {
-            y += hs[i]
-            out.bottom[i] = y
-            out.scale[i] = 1f
-            out.kind[i] = 0
-            y += gap
-            if (i == 0) y += extra
-        }
-        return out
-    }
-
-    // keadaan 2: semua kartu di belakang kartu penuh terakhir diam tepat di belakangnya dan hanya mengintip
-    // sedikit ('peek') ke bawah, berapa pun jumlah kartunya (tidak bertingkat makin ke bawah).
-    // Kartu belakang pertama 88% peek, kedua 98%, sisanya (dan kartu terakhir) 100%: terlihat satu tepi tumpukan
-    private fun placeDock(out: StateLayout, from: Int, baseBottom: Float, peek: Float, scaleStep: Float) {
-        val n = out.bottom.size
-        for (i in from until n) {
-            val j = i - from
-            val f = when {
-                i == n - 1 -> 1f
-                j == 0 -> 0.88f
-                j == 1 -> 0.98f
-                else -> 1f
-            }
-            out.bottom[i] = baseBottom + peek * f
-            out.scale[i] = 1f - scaleStep * min(j + 1, 3)
-            out.kind[i] = 1
-        }
-    }
-
-    // keadaan 2 gaya dock: 'full' kartu depan tampil penuh dengan jarak gap (boleh sedikit menumpuk),
-    // kartu sisanya ditumpuk di belakang kartu penuh terakhir. Tebal tumpukan = sisa ruang sampai limit,
-    // dibatasi antara minPeek dan maxPeek
-    private fun layoutDockStack(
-        hs: FloatArray, top: Float, gap: Float, full: Int, limit: Float,
-        minPeek: Float, maxPeek: Float, scaleStep: Float, frontScale: Float, overlapMax: Float
-    ): StateLayout {
-        val n = hs.size
-        val out = StateLayout(n)
-        val k = full.coerceIn(1, n)
-
-        var sumH = 0f
-        for (i in 0 until k) sumH += hs[i]
-        val avail = limit - (if (n > k) minPeek else 0f) - top
-        val g = if (k > 1) ((avail - sumH) / (k - 1)).coerceIn(-overlapMax, gap) else gap
-
-        var y = top
-        for (i in 0 until k) {
-            y += hs[i]
-            out.bottom[i] = y
-            out.scale[i] = if (i == k - 1 && n > k) frontScale else 1f
-            out.kind[i] = 0
-            y += g
-        }
-        val base = out.bottom[k - 1]
-        val peek = (limit - base).coerceIn(minPeek, max(maxPeek, minPeek))
-        placeDock(out, k, base, peek, scaleStep)
-        return out
-    }
-
-    // ---- hook khusus pilihan "iOS stack style" ----
-    // Tata letak keadaan 2 (dock baru terbuka) ala tumpukan notifikasi iOS: kartu depan tampil penuh,
-    // kartu-kartu berikutnya mengecil dan mundur ke bawah sehingga SETIAP tepinya terlihat, makin ke
-    // belakang makin banyak yang mengintip. Dipakai hanya saat Config.dockStack2 aktif
-    // (prop debug.ioslock.dockstack2 = 1, yaitu pilihan "iOS stack style" di aplikasi).
-    private fun applyIosStackStyle(
-        hs: FloatArray, top: Float, gap: Float, limit: Float, minPeek: Float, scaleStep: Float,
-        overlapMax: Float
-    ): StateLayout {
-        val n = hs.size
-        val out = StateLayout(n)
-
-        // kartu depan penuh; kalau ruangnya kurang, kurangi jumlah kartu penuh
-        var full = min(Config.full2.coerceAtLeast(1), n)
-        while (full > 1 && !dockFits(hs, top, full, limit, minPeek, overlapMax)) full--
-
-        var y = top
-        for (i in 0 until full) {
-            y += hs[i]
-            out.bottom[i] = y
-            out.scale[i] = 1f
-            out.kind[i] = 0
-            y += gap
-        }
-
-        val rest = n - full
-        if (rest > 0) {
-            val base = out.bottom[full - 1]
-            // tiap kartu di belakang mengintip lebih tebal dari kartu sebelumnya (khas tumpukan iOS)
-            val room = (limit - base).coerceAtLeast(minPeek * rest)
-            val peek = (room / rest).coerceIn(minPeek, minPeek * 2.4f)
-            for (j in 0 until rest) {
-                val i = full + j
-                out.bottom[i] = (base + peek * (j + 1)).coerceAtMost(limit)
-                out.scale[i] = (1f - scaleStep * (j + 1) * 1.4f).coerceAtLeast(0.80f)
-                out.kind[i] = 1
-            }
-        }
-        return out
-    }
-
-    // tumpukan belakang gaya iOS (sama dengan yang dipakai applyIosStackStyle)
-    private fun placeIosBack(
-        out: StateLayout, from: Int, base: Float, limit: Float, minPeek: Float, scaleStep: Float
-    ) {
-        val rest = out.bottom.size - from
-        if (rest <= 0) return
-        val room = (limit - base).coerceAtLeast(minPeek * rest)
-        val peek = (room / rest).coerceIn(minPeek, minPeek * 2.4f)
-        for (j in 0 until rest) {
-            val i = from + j
-            out.bottom[i] = (base + peek * (j + 1)).coerceAtMost(limit)
-            out.scale[i] = (1f - scaleStep * (j + 1) * 1.4f).coerceAtLeast(0.80f)
-            out.kind[i] = 1
-        }
-    }
-
-    // keadaan 2 (Stack 1 & 2): kartu 1 duduk di posisi kartu ke-3 (index 2) pada tata letak tiga kartu (s3),
-    // kartu 2 dan seterusnya menumpuk di belakangnya.
-    // v0.67: kalau kartunya kurang dari 3, posisi kartu ke-3 dihitung dari daftar datar (kartu yang tidak
-    // ada dianggap setinggi kartu terakhir). Jadi kartu 1 TIDAK naik walau jumlah notifikasi berkurang,
-    // posisinya sama persis dengan saat ada 3 kartu atau lebih.
-    private fun layoutIosSingle(
-        s3: StateLayout, hs: FloatArray, top: Float, gap: Float, n: Int,
-        limit: Float, minPeek: Float, scaleStep: Float, d: Float
-    ): StateLayout {
-        val out = StateLayout(n)
-        val base = if (n >= 3) {
-            s3.bottom[2]
-        } else {
-            val hRef = hs[n - 1]
-            var y = top
-            for (i in 0 until 3) {
-                y += if (i < n) hs[i] else hRef
-                if (i < 2) y += gap
-            }
-            // tumpukan belakang (kalau ada) tetap harus muat di atas garis bawah
-            val maxBase = max(limit - (if (n > 1) minPeek else 0f), top + hs[0])
-            min(y, maxBase)
-        }
-        out.bottom[0] = base
-        out.scale[0] = 1f
-        out.kind[0] = 0
-                when {
-            ios26Style() -> placeIosFlat(out, 1, base)
-            ios18Style() -> placeIos18Back(out, 1, base, d)
-            else -> placeIosBack(out, 1, base, limit, minPeek, scaleStep)
-        }
-        return out
-    }
-
-    // tahap keadaan 2 -> 3: kartu bergerak berurutan dari layout 'from' ke 'to'
-    // (kartu 1 paling dulu, lalu kartu 2, lalu kartu 3; tumpukan belakang ikut maju bersama kartu terakhir)
-    private fun blendStage(from: StateLayout, to: StateLayout, b: Float, stagger: Float): StateLayout {
-        if (b <= 0.001f) return from
-        if (b >= 0.999f) return to
-        val n = from.bottom.size
-        val out = StateLayout(n)
-        val lag = stagger.coerceIn(0f, 0.8f)
-        var full = 1
-        for (i in 0 until n) if (to.kind[i] == 0) full = i + 1
-        for (i in 0 until n) {
-            val idx = min(i, full - 1)
-            val start = if (full > 1) lag * idx / (full - 1) else 0f
-            val t = ((b - start) / (1f - lag)).coerceIn(0f, 1f)
-            val e = t + (t * t * (3f - 2f * t) - t) * 0.5f
-            out.bottom[i] = from.bottom[i] + (to.bottom[i] - from.bottom[i]) * e
-            out.scale[i] = from.scale[i] + (to.scale[i] - from.scale[i]) * e
-            out.kind[i] = if (e < 0.5f) from.kind[i] else to.kind[i]
-        }
-        return out
-    }
-
-    // judul "Notification Center" baru muncul saat tahap tiga kartu (4 keadaan), jadi tidak
-    // melayang sendirian di atas satu kartu pada keadaan 2
-        private fun labelStageFade(): Float = when {
-        // iOS 18: judul muncul begitu tumpukan mulai terbuka
-        ios18Style() -> ((qOf(progress) - 0.08f) / 0.30f).coerceIn(0f, 1f)
-        // iOS 26: tidak ada judul di atas kartu tunggal, muncul saat kartu mulai memisah
-        ios26Style() -> ((qOf(progress) - 0.04f) / 0.26f).coerceIn(0f, 1f)
-        fourState() -> ((qOf(progress) - 0.4f) / 0.4f).coerceIn(0f, 1f)
-        else -> 1f
-    }
-
-    // apakah 'full' kartu depan masih muat di atas garis bawah, dengan sisa ruang untuk tumpukan belakang
-    private fun dockFits(
-        hs: FloatArray, top: Float, full: Int, limit: Float, minPeek: Float, overlapMax: Float
-    ): Boolean {
-        val n = hs.size
-        val k = full.coerceIn(1, n)
-        var sum = 0f
-        for (i in 0 until k) sum += hs[i]
-        val avail = limit - (if (n > k) minPeek else 0f) - top
-        return if (k > 1) (avail - sum) / (k - 1) >= -overlapMax else sum <= avail
-    }
-
-    private fun openProgress(i: Int, n: Int, a: Float, lag: Float): Float {
-        val l = if (n > 1) lag.coerceIn(0f, 0.8f) else 0f
-        val start = if (n > 1) l * i / (n - 1) else 0f
-        val t = ((a - start) / (1f - l)).coerceIn(0f, 1f)
-        return t + (t * t * (3f - 2f * t) - t) * 0.5f
-    }
-
-    // v0.66: Stack 1 & 2. Kartu 2 dst. tidak langsung ikut kartu 1. Tiap kartu diam kecil di tumpukan
-    // sampai kartu di depannya naik dan ada sedikit gap, baru kartu itu membesar dan ikut naik.
-    // Kartu tumpukan paling belakang (posisi akhirnya di dasar daftar) tetap kecil di belakang kartu
-    // di depannya dan baru membuka di akhir, mengikuti kartu terakhir yang bergerak.
-    private fun composeChain(
-        la: StateLayout, lb: StateLayout, a: Float, q: Float, openStagger: Float, origin: Float,
-        outBottom: FloatArray, outScale: FloatArray, outOpen: FloatArray, outFinal: FloatArray,
-        hs: FloatArray, gapA: Float
-    ) {
-        val n = outBottom.size
-        var prev = la.bottom[0] + (lb.bottom[0] - la.bottom[0]) * q
-        outBottom[0] = prev
-        outScale[0] = 1f + (lb.scale[0] - 1f) * q
-
-        var drive = q
-        var back = 0
-        for (i in 1 until n) {
-            val aI = la.bottom[i]
-            val bI = lb.bottom[i]
-            val travel = aI - bI
-            val reach = hs[i] * la.scale[i] * CHAIN_CLEAR + gapA
-            val dB = bI - lb.bottom[i - 1]
-            val grow = dB - reach
-            val u: Float
-            if (travel > 0.5f && dB >= hs[i] * lb.scale[i] && travel + grow > 1f) {
-                // menunggu sampai kartu di depannya naik dan ada gap, lalu ikut naik dan membesar
-                prev = min(aI, (travel * (prev + reach) + grow * aI) / (travel + grow))
-                u = ((aI - prev) / travel).coerceIn(0f, 1.1f)
-                drive = u
-                back = 0
-            } else {
-                // tumpukan belakang: tetap kecil di belakang, baru membuka mengikuti kartu terakhir
-                val st = min(CHAIN_BACK_STAGGER * back, 0.6f)
-                back++
-                val t = ((drive - st) / (1f - st)).coerceIn(0f, 1.1f)
-                u = if (t <= 1f) t + (t * t * (3f - 2f * t) - t) * 0.5f else t
-                prev = aI + (bI - aI) * u
-            }
-            outBottom[i] = prev
-            outScale[i] = la.scale[i] + (lb.scale[i] - la.scale[i]) * u
-        }
-
-        for (i in 0 until n) outFinal[i] = outBottom[i]
-        for (i in 0 until n) outOpen[i] = 1f
-        if (a < 1f) {
-            for (i in 0 until n) {
-                val aI = if (i == 0) (a * Config.firstSpeed.coerceIn(1f, 5f)).coerceAtMost(1f) else a
-                val ea = openProgress(i, n, aI, openStagger)
-                outOpen[i] = ea
-                outBottom[i] = origin + (outBottom[i] - origin) * ea
-            }
-        }
-    }
-
-        private fun composeStack(
-        la: StateLayout, lb: StateLayout, a: Float, q: Float, stagger: Float,
-        openStagger: Float, origin: Float, outBottom: FloatArray, outScale: FloatArray, outOpen: FloatArray,
-        outFinal: FloatArray, hs: FloatArray, gapA: Float
-    ) {
-        if (Config.dockStack2 && !soloMedia) {
-            composeChain(la, lb, a, q, openStagger, origin, outBottom, outScale, outOpen, outFinal, hs, gapA)
-            return
-        }
-        val n = outBottom.size
-        val lag = stagger.coerceIn(0f, 0.8f)
-        val m = n - 1
-
-        // progres kartu ke-2 dan ke-3 (0 = posisi keadaan 2, 1 = posisi keadaan 3)
-        val e = FloatArray(n)
-        for (i in 1 until min(n, 3)) {
-            val start = if (m > 1) lag * (i - 1) / (m - 1) else 0f
-            val t = ((q - start) / (1f - lag)).coerceIn(0f, 1f)
-            e[i] = t + (t * t * (3f - 2f * t) - t) * 0.5f
-        }
-
-        var prev = la.bottom[0] + (lb.bottom[0] - la.bottom[0]) * q
-        outBottom[0] = prev
-        outScale[0] = 1f + (lb.scale[0] - 1f) * q
-        for (i in 1 until n) {
-            val dA = la.bottom[i] - la.bottom[i - 1]
-            val dB = lb.bottom[i] - lb.bottom[i - 1]
-            val travel = la.bottom[i] - lb.bottom[i]
-            // jarak tepi bawah kartu depan ke tepi bawah kartu ini kalau jaraknya tepat gap default keadaan 2
-            val reach = hs[i] * la.scale[i] + gapA
-            val grow = dB - reach
-            val s: Float
-            if (i <= 2) {
-                // kartu 2 dan 3: berurutan, mengikuti kartu di depannya
-                val cap = max(la.bottom[i], lb.bottom[i])
-                prev = min(prev + dA + (dB - dA) * e[i], cap)
-                s = e[i]
-            } else if (travel > 0.5f && dB >= hs[i] * lb.scale[i] && travel + grow > 1f) {
-                // v0.60: kartu ke-4 dst. MENUNGGU di posisi keadaan 2 sampai tepi bawah kartu di depannya naik ke
-                // batas (satu gap default di atas tepi atas kartu ini), lalu ikut bergerak. Selama bergerak,
-                // jaraknya berubah halus dari gap keadaan 2 ke gap keadaan 3 sambil kartu membesar ke ukuran penuh
-                prev = min(la.bottom[i], (travel * (prev + reach) + grow * la.bottom[i]) / (travel + grow))
-                s = ((la.bottom[i] - prev) / travel).coerceIn(0f, 1f)
-            } else {
-                // kartu yang tujuannya tetap di tumpukan bawah: hanya bergeser sedikit mengikuti jari
-                prev = la.bottom[i] - travel * q
-                s = q
-            }
-            outBottom[i] = prev
-            outScale[i] = la.scale[i] + (lb.scale[i] - la.scale[i]) * s
-        }
-
-        for (i in 0 until n) outFinal[i] = outBottom[i]
-        for (i in 0 until n) outOpen[i] = 1f
-        if (a < 1f) {
-            for (i in 0 until n) {
-                val aI = if (i == 0) (a * Config.firstSpeed.coerceIn(1f, 5f)).coerceAtMost(1f) else a
-                val ea = openProgress(i, n, aI, openStagger)
-                outOpen[i] = ea
-                outBottom[i] = origin + (outBottom[i] - origin) * ea
-            }
-        }
-    }
-
     // ---- morph bentuk kartu saat dibuka / ditutup ----
 
     private class Morph : ViewOutlineProvider() {
@@ -2347,50 +1918,34 @@ const val CHAIN_BACK_STAGGER = 0.10f
         if (Config.cardBgDump) once("cardBg") { logCardBg(cards[0].first) }
 
         val limit = dm.heightPixels * Config.listBottomFrac
+        // v0.69: garis merah (Config.countFrac) jadi acuan tepi bawah kartu paling bawah. Stack 1 & 2
+        // tidak boleh melewatinya pada keadaan mana pun, jadi batas tata letaknya ikut diturunkan.
+        val dockStyle = Config.dockStack2 && !soloMedia
+        val limitUse = if (dockStyle) min(limit, dm.heightPixels * Config.countFrac) else limit
+        val bottom2Use = if (dockStyle) min(bottom2, limitUse) else bottom2
         val minPeek = Config.minPeekDp * d
         val slide = (1f - a) * Config.slideDp * d
 
         val baseYs = FloatArray(n) { cards[it].second }
         val hs = FloatArray(n) { visH(cards[it].first) }
-        val decay = Config.bandDecay.coerceIn(0.3f, 1f)
         val step = Config.scaleStep.coerceIn(0f, 0.12f)
 
         val top2 = if (soloMedia) bottom2 - hs[0] + Config.soloDownDp * d else restTop
 
+        // v0.69: tata letak dan animasi kartu diambil dari file gaya yang aktif
+        val anim = stackAnimation()
+        val metrics = StackMetrics(
+            hs, top2, Config.gap2Dp * d, smallTop, Config.gap3Dp * d,
+            bottom2Use, limitUse, minPeek, step, Config.overlap2Dp * d,
+            Config.front2Scale.coerceIn(1f, 1.2f), d
+        )
         val list2 = if (n <= Config.noStack2) {
-            layoutList(hs, top2, Config.gap2Dp * d).takeIf { it.bottom[n - 1] <= bottom2 }
+            plainList(hs, top2, Config.gap2Dp * d).takeIf { it.bottom[n - 1] <= bottom2Use }
         } else null
-        val la3 = when {
-            list2 != null -> list2
-            Config.dockStack2 -> applyIosStackStyle(
-                hs, top2, Config.gap2Dp * d, bottom2, minPeek, step, Config.overlap2Dp * d
-            )
-            else -> {
-                val overlapPx = Config.overlap2Dp * d
-                var full = min(Config.full2.coerceAtLeast(1), n)
-                while (full > 1 && !dockFits(hs, top2, full, bottom2, minPeek, overlapPx)) full--
-                layoutDockStack(
-                    hs, top2, Config.gap2Dp * d, full, bottom2, minPeek, DOCK2_PEEK_DP * d, step,
-                    Config.front2Scale.coerceIn(1f, 1.2f), overlapPx
-                )
-            }
-        }
+        val la = list2 ?: anim.state2(metrics)
+        val lb = anim.state3(metrics)
 
-        // v0.61: iOS stack style. Stack 1 (3 keadaan) langsung pakai layoutIosSingle (iOS) agar
-        // tumpukan saat swipe tetap bergaya iOS; Stack 2 (4 keadaan) blend single -> dock.
-        // v0.67: layoutIosSingle sekarang menerima hs/top/gap supaya posisi kartu 1 tetap sama
-        // walau kartunya kurang dari 3.
-        val la = if (Config.dockStack2 && !soloMedia) {
-    layoutIosSingle(la3, hs, top2, Config.gap2Dp * d, n, bottom2, minPeek, step, d)
-} else la3
-
-                val lb = if (ios18Style()) {
-            val lblH = labelCenter?.height?.takeIf { it > 0 }?.toFloat() ?: (26f * d)
-            val g3 = Config.gap3Dp * d
-            layoutListLabel(hs, smallTop, g3, max(0f, lblH + 2f * IOS18_LABEL_PAD_DP * d - g3))
-        } else layoutList(hs, smallTop, Config.gap3Dp * d)
-
-        scrollMaxPx = max(0f, lb.bottom[n - 1] - limit)
+        scrollMaxPx = max(0f, lb.bottom[n - 1] - limitUse)
         if (q < 0.999f) scrollY = 0f
         scrollY = scrollY.coerceIn(0f, scrollMaxPx)
         val scroll = scrollY
@@ -2416,7 +1971,7 @@ const val CHAIN_BACK_STAGGER = 0.10f
         // jadi saat swipe kartu bergerak langsung ke tujuannya, tidak turun dulu ke bawah layar.
         // Daftar tidak digeser karet ke atas saat di ujung bawah (efek pepat di bawah yang dipakai)
         val dock = if (scrollMaxPx > 0f) min(Config.dockDp * d, scrollMaxPx - scroll) else 0f
-        val fullLimit = limit - dock
+        val fullLimit = limitUse - dock
         val ref = (Config.dockRefDp * d).coerceAtLeast(1f)
         val dScale = Config.dockScale.coerceIn(0f, 0.3f)
         for (i in 0 until n) {
@@ -2435,9 +1990,12 @@ const val CHAIN_BACK_STAGGER = 0.10f
         val scales = FloatArray(n)
         val opens = FloatArray(n)
         val finals = FloatArray(n)
-        composeStack(
-            la, lb, a, q, Config.stagger, Config.openStagger, origin, bottoms, scales, opens, finals,
-            hs, Config.gap2Dp * d
+        anim.compose(
+            StackCompose(
+                la, lb, a, q, Config.stagger, Config.openStagger, origin,
+                Config.firstSpeed.coerceIn(1f, 5f), hs, Config.gap2Dp * d, limitUse,
+                bottoms, scales, opens, finals
+            )
         )
 
         sv.alpha = if (soloMedia || a >= 0.999f) 1f else (a * 8f).coerceAtMost(1f)
@@ -2460,7 +2018,9 @@ const val CHAIN_BACK_STAGGER = 0.10f
         var rightEdge = 0f
         var c0Top = 0f
         var c0Bottom = 0f
-        val ios26 = ios26Style()
+        val ios26 = anim.backStyle == StackBackStyle.FLAT
+        // garis merah: batas bawah kartu yang tidak boleh dilewati pada keadaan mana pun
+        val dockLine = if (dockStyle) limitUse else Float.MAX_VALUE
         for (i in 0 until n) {
             val card = cards[i].first
             val baseY = cards[i].second
@@ -2509,12 +2069,17 @@ const val CHAIN_BACK_STAGGER = 0.10f
             }
 
             val centerQ = if (sqTop != 0f) smallTop + (center - smallTop) * (1f - sqTop) else center
-            if (i == 0) {
-                val cy0 = centerQ + slide
-                c0Top = cy0 - real * sy / 2f
-                c0Bottom = cy0 + real * sy / 2f
+            // jangan sampai tepi bawah kartu turun melewati garis merah
+            var cy = centerQ + slide
+            if (dockLine != Float.MAX_VALUE) {
+                val halfH = real * sy / 2f
+                if (cy + halfH > dockLine) cy = dockLine - halfH
             }
-            val wy = baseY + (centerQ + slide - naturalCenter)
+            if (i == 0) {
+                c0Top = cy - real * sy / 2f
+                c0Bottom = cy + real * sy / 2f
+            }
+            val wy = baseY + (cy - naturalCenter)
             val wz = baseZ + (n - i) * 3f * d
 
             val cardCX = loc[0] + card.left + card.width / 2f
@@ -2547,7 +2112,7 @@ const val CHAIN_BACK_STAGGER = 0.10f
             applyCardFade(card, vis)
 
             run {
-                val csy = center + slide
+                val csy = cy
                 val iy0 = (real / 2f + (smallTop - csy) / s).toInt()
                 val bottomClip = if (Config.stable && rawH(card) > h + 2f) h.toInt().coerceIn(1, card.height) else card.height
                 val topClip = if (q > 0f && iy0 > 0) min(iy0, bottomClip - 1).coerceAtLeast(0) else 0
@@ -2558,7 +2123,7 @@ const val CHAIN_BACK_STAGGER = 0.10f
             rowState[card] = floatArrayOf(baseY, wy, baseZ, wz, appliedWx)
         }
 
-        if (ios26 || ios18Style()) anchorLabel(sv, c0Top, c0Bottom, smallTop, n, d)
+        if (anim.backStyle != StackBackStyle.STACK) anchorLabel(sv, c0Top, c0Bottom, smallTop, n, d)
         val gapCenter = if (rightEdge > 0f && rightEdge < dm.widthPixels - 8f * d) {
             (rightEdge + dm.widthPixels) / 2f
         } else dm.widthPixels - 6f * d
@@ -2627,6 +2192,9 @@ const val CHAIN_BACK_STAGGER = 0.10f
 
     private fun pillGrowT(a: Float): Float =
         if (a > 0.001f) settleEase((a / Config.pillGrowEnd.coerceIn(0.1f, 1f)).coerceIn(0f, 1f)) else 0f
+
+    // kapan judul "Notification Center" muncul pada tahap 2 -> 3 (ditentukan file gaya)
+    private fun labelStageFade(): Float = stackAnimation().labelFade(qOf(progress))
 
     private fun updateLabels(sv: View, a: Float, targetTop: Float, count: Int) {
         val root = sv.rootView as? ViewGroup ?: return
@@ -2720,7 +2288,7 @@ const val CHAIN_BACK_STAGGER = 0.10f
         val rl = IntArray(2)
         root.getLocationOnScreen(rl)
         val hc = if (lc.height > 0) lc.height.toFloat() else 26f * d
-        if (ios18Style()) {
+        if (stackAnimation().labelPlacement == StackLabelPlacement.BELOW) {
             val y = bottom0 + IOS18_LABEL_PAD_DP * d
             lc.translationY = y - rl[1]
             // hilang saat tergulir melewati garis atas daftar; tanpa kartu 2 tidak ada judul
