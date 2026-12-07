@@ -15,6 +15,12 @@ import kotlin.math.min
  */
 object Stack1Animation : StackAnimation {
 
+    /**
+     * Seberapa jauh animasi opening kartu 1 berjalan (0..1) sebelum kartu 2 dan seterusnya
+     * mulai "grow in". Naikkan untuk jeda lebih lama, turunkan agar lebih serempak.
+     */
+    private const val GROW_DELAY = 0.35f
+
     override val backStyle = StackBackStyle.FLAT
 
     override val labelPlacement = StackLabelPlacement.ABOVE
@@ -81,12 +87,26 @@ object Stack1Animation : StackAnimation {
             c.outFinal[i] = c.outBottom[i]
             c.outOpen[i] = 1f
         }
+
+        // ANIMASI OPENING (c.a: 0 -> 1)
+        // Sama untuk semua kartu: kartu 1 naik dari origin lebih dulu, lalu kartu 2 dan
+        // seterusnya (kartu 2, 3, 4, 5, ...) tumbuh keluar dari balik kartu 1 bersamaan.
+        // Tidak ada lagi gerak bertingkat dari origin per kartu (openStagger) untuk kartu 2+.
         if (c.a < 1f) {
-            for (i in 0 until n) {
-                val aI = if (i == 0) (c.a * c.firstSpeed).coerceAtMost(1f) else c.a
-                val ea = openProgress(i, n, aI, c.openStagger)
-                c.outOpen[i] = ea
-                c.outBottom[i] = c.origin + (c.outBottom[i] - c.origin) * ea
+            // kartu 1: naik dari origin ke posisinya
+            val a0 = (c.a * c.firstSpeed).coerceAtMost(1f)
+            val e0 = openProgress(0, n, a0, c.openStagger)
+            val b0 = c.origin + (c.outFinal[0] - c.origin) * e0
+            c.outOpen[0] = e0
+            c.outBottom[0] = b0
+
+            // kartu 2+: menempel di balik kartu 1, lalu tumbuh ke posisi akhir
+            // setelah kartu 1 naik (GROW_DELAY), semuanya dengan progres yang sama
+            val g = smoothStep(((c.a - GROW_DELAY) / (1f - GROW_DELAY)).coerceIn(0f, 1f))
+            val fin0 = c.outFinal[0]
+            for (i in 1 until n) {
+                c.outBottom[i] = b0 + (c.outFinal[i] - fin0) * g
+                c.outOpen[i] = g
             }
         }
     }
