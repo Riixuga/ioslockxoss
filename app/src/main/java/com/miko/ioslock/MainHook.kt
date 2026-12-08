@@ -39,6 +39,7 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.ViewParent
 import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
 import android.view.animation.DecelerateInterpolator
@@ -211,6 +212,7 @@ class MainHook : IXposedHookLoadPackage {
     private var pillTouch = false
     private var pillTaken = false
     private var seekTouchActive = false
+    private var seekTargetView: View? = null
     private var pillInRect = false
     private var pillStartX = 0f
     private var pillStartT = 0f
@@ -978,10 +980,33 @@ class MainHook : IXposedHookLoadPackage {
         // sentuhan yang dimulai pada seek bar media player: biarkan System UI menanganinya
         // (agar bisa slide untuk seek), jangan ditelan gestur modul.
         if (a == MotionEvent.ACTION_DOWN) {
-            seekTouchActive = isSeekBarTouch(root, ev.rawX, ev.rawY)
+            seekTargetView = findSeekBarView(root, ev.rawX, ev.rawY)
+            seekTouchActive = seekTargetView != null
+            if (seekTouchActive) {
+                // cegah parent (shade/stack) mencuri geseran seek bar
+                var p: ViewParent? = seekTargetView?.parent
+                while (p != null) {
+                    try { p.requestDisallowInterceptTouchEvent(true) } catch (_: Throwable) { }
+                    p = p.parent
+                }
+            }
+        } else if (a == MotionEvent.ACTION_MOVE && !seekTouchActive && !taken && !pillTaken &&
+            !sliderDrag && !soloBlock) {
+            seekTargetView = findSeekBarView(root, ev.rawX, ev.rawY)
+            seekTouchActive = seekTargetView != null
         }
         if (seekTouchActive) {
-            if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) seekTouchActive = false
+            if (a == MotionEvent.ACTION_MOVE) {
+                var p: ViewParent? = seekTargetView?.parent
+                while (p != null) {
+                    try { p.requestDisallowInterceptTouchEvent(true) } catch (_: Throwable) { }
+                    p = p.parent
+                }
+            }
+            if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                seekTouchActive = false
+                seekTargetView = null
+            }
             return
         }
 
@@ -1323,21 +1348,32 @@ class MainHook : IXposedHookLoadPackage {
     }
 
     // deteksi apakah titik sentuh berada di atas seek bar / progress bar media player
-    private fun isSeekBarTouch(root: View, rawX: Float, rawY: Float): Boolean {
-        val target = findViewAt(root, rawX, rawY) ?: return false
+    private fun findSeekBarView(root: View, rawX: Float, rawY: Float): View? {
+        val target = findViewAt(root, rawX, rawY) ?: return null
         var v: View? = target
         while (v != null) {
             val cls = v.javaClass.name
-            if (v is android.widget.AbsSeekBar) return true
-            if (cls.contains("Seek", ignoreCase = true) || cls.contains("Scrub", ignoreCase = true)) return true
             val idName = try {
                 if (v.id != View.NO_ID) v.resources.getResourceEntryName(v.id) else ""
             } catch (_: Throwable) { "" }
-            if (idName.contains("seek", ignoreCase = true) || idName.contains("scrub", ignoreCase = true) ||
-                idName.contains("progress", ignoreCase = true)) return true
+            val ok = if (v is android.widget.AbsSeekBar) {
+                v.isEnabled
+            } else {
+                val clsL = cls.lowercase()
+                val idL = idName.lowercase()
+                clsL.contains("seek") || clsL.contains("scrub") || clsL.contains("slider") || clsL.contains("timeline") ||
+                    idL.contains("seek") || idL.contains("scrub") || idL.contains("progress") || idL.contains("slider") ||
+                    idL.contains("timeline") || idL.contains("duration") || idL.contains("elapsed") ||
+                    idL.contains("position") || idL.contains("total")
+            }
+            if (ok) {
+                logT("seekHit", "${v.javaClass.simpleName}#${idName}", discrete = true)
+                return v
+            }
             v = v.parent as? View
         }
-        return false
+        logT("seekMiss", "target=${target.javaClass.simpleName}#${try { if (target.id != View.NO_ID) target.resources.getResourceEntryName(target.id) else "" } catch (_: Throwable) { "" }}", discrete = true)
+        return null
     }
 
     private fun findViewAt(root: View, rawX: Float, rawY: Float): View? {
