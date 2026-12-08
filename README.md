@@ -26,8 +26,6 @@ su -c setprop debug.ioslock.holddepth 0     # 0 = jangan tahan jam depth (defaul
 su -c setprop debug.ioslock.holdgear 0      # 0 = jangan tahan gear jam saat notifikasi masuk (default 1)
 su -c setprop debug.ioslock.wpexp 0         # 0 = jangan kecilkan jam depth di tahap 2 (default 1)
 su -c setprop debug.ioslock.pilescale 1     # skala kartu notifikasi terbaru saat tertutup
-su -c setprop debug.ioslock.pilltip 0       # matikan ujung pil yang menunjuk ke dock notifikasi
-su -c setprop debug.ioslock.pilltipdp 9     # panjang ujung pil (dp)
 su -c setprop debug.ioslock.pilestep 0.06   # selisih skala tiap kartu lebih lama (tumpukan gaya iOS)
 su -c setprop debug.ioslock.peekdp 14       # jarak intip antar kartu di tumpukan
 su -c setprop debug.ioslock.pilefrac 1      # garis DASAR tumpukan (1 = dasar layar: kartu naik dari bawah)

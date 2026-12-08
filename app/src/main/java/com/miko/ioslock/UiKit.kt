@@ -1309,8 +1309,8 @@ fun showWhatsNew(act: Activity, pal: Pal, lang: String) {
             ).m(0, act.dp(5), 0, act.dp(5)))
         }
     }
-    section("wn_fixes", listOf("wn_fix1"))
-    section("wn_new", listOf("wn_new1"))
+    section("wn_fixes", listOf("wn_fix1", "wn_fix2"))
+    section("wn_new", listOf("wn_new1", "wn_new2", "wn_new3"))
 
     val close = gradientButton(act, Strings.get(lang, "close"))
     close.setOnClickListener { s.dialog.dismiss() }

@@ -289,14 +289,29 @@ object Strings {
         "wn_fixes" to arrayOf("Bug fixes", "Perbaikan bug", "إصلاح الأخطاء"),
         "wn_new" to arrayOf("New", "Tambahan", "الجديد"),
         "wn_fix1" to arrayOf(
-            "The dock now grows out of the exact center of the notification pill, so the cards shrink to and come back from the middle of the pill instead of its lower edge, even when the pill is moved.",
-            "Dock sekarang tumbuh dari titik tengah pil notifikasi, jadi kartu mengecil dan kembali ke bagian tengah pil (bukan tepi bawahnya), termasuk saat posisi pil digeser.",
-            "تنمو الحزمة الآن من مركز كبسولة الإشعارات، فتنكمش البطاقات وتعود إلى وسط الكبسولة بدلًا من حافتها السفلية، حتى لو غيّرت موضع الكبسولة."
+            "The notification dock now grows out of the pill wherever the pill is placed: moved below the default position, the cards come back to the pill instead of the old default point.",
+            "Dock notifikasi sekarang tumbuh dari pil di posisi mana pun pil diletakkan: saat pil digeser ke bawah dari default, kartu kembali ke pil, bukan ke titik default yang lama.",
+            "تنمو حزمة الإشعارات الآن من الكبسولة أينما وُضعت: إذا نُقلت الكبسولة أسفل الموضع الافتراضي، تعود البطاقات إلى الكبسولة بدلًا من النقطة الافتراضية القديمة."
+        ),
+        "wn_fix2" to arrayOf(
+            "Removed a stray triangle that could show up above the notification pill.",
+            "Menghilangkan segitiga aneh yang bisa muncul di atas pil notifikasi.",
+            "أُزيل مثلث غريب كان قد يظهر فوق كبسولة الإشعارات."
         ),
         "wn_new1" to arrayOf(
-            "The pill has a small pointer that faces the notification dock: it points down when the pill sits above the notifications and up when it sits below them.",
-            "Pil punya ujung kecil yang mengarah ke dock notifikasi: menunjuk ke bawah saat pil ada di atas notifikasi, dan ke atas saat pil ada di bawahnya.",
-            "للكبسولة طرف صغير يتجه نحو حزمة الإشعارات: يتجه لأسفل عندما تكون الكبسولة فوق الإشعارات، ولأعلى عندما تكون تحتها."
+            "New stack animation styles for the dock: Stack 1 (peeking card deck) and Stack 2, selectable in Notification style.",
+            "Gaya animasi tumpukan baru untuk dock: Stack 1 (dek kartu mengintip) dan Stack 2, bisa dipilih di Gaya notifikasi.",
+            "أنماط حركة تجميع جديدة للحزمة: Stack 1 (رزمة بطاقات متراكبة) وStack 2، يمكن اختيارها من أسلوب الإشعارات."
+        ),
+        "wn_new2" to arrayOf(
+            "The \"Notification Center\" title can now be turned off.",
+            "Teks \"Notification Center\" sekarang bisa dihilangkan.",
+            "يمكن الآن إخفاء نص \"Notification Center\"."
+        ),
+        "wn_new3" to arrayOf(
+            "The pill position and size can now be set further, so the pill can be customized more freely.",
+            "Posisi dan ukuran pil sekarang bisa diatur lebih jauh, jadi pil bisa disesuaikan lebih leluasa.",
+            "أصبح من الممكن ضبط موضع الكبسولة وحجمها على نطاق أوسع، لتصحيحها بحرية أكبر."
         ),
         "problem_required" to arrayOf(
             "Please describe the problem first",
