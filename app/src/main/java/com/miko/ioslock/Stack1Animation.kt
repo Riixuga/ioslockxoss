@@ -2,6 +2,12 @@ package com.miko.ioslock
 
 import kotlin.math.min
 
+// Semua konstanta visual gaya Stack 1 ada di file ini, supaya bisa dituning langsung dari sini
+// tanpa menyentuh file lain (StackAnimCore, MainHook, atau gaya lain).
+private const val STACK1_PEEK_DP = 18f
+private const val STACK1_PEEK_MAX = 3
+private const val STACK1_PEEK_SCALE = 0.03f
+
 /**
  * Stack 1 - gaya iOS 26 (3 keadaan).
  *
@@ -44,14 +50,11 @@ object Stack1Animation : StackAnimation {
             val maxBase = maxOfLine(m.limit2 - (if (n > 1) m.minPeek else 0f), m.top2 + m.hs[0])
             min(y, maxBase)
         }
-        // kartu lama mengintip ke bawah di balik kartu depan: kartu 2 muncul ~20% di bawah kartu 1,
-        // kartu 3 dst. hanya ~5% di bawah kartu sebelumnya (peek), dan kartu depan naik secukupnya
-        // supaya level paling bawah tetap di garis merah
-        val peekFirst = m.hs[0] * 0.20f
-        val peekRest = m.hs[0] * 0.05f
+        // kartu lama mengintip ke bawah di balik kartu depan: tiap level lebih rendah dan
+        // lebih kecil, dan kartu depan naik secukupnya supaya level paling bawah tetap di garis merah
+        val peek = STACK1_PEEK_DP * m.density
         val levels = min(n - 1, STACK1_PEEK_MAX)
-        val totalPeek = peekFirst + peekRest * (levels - 1).coerceAtLeast(0)
-        var front = min(base, m.limit2 - totalPeek)
+        var front = min(base, m.limit2 - peek * levels)
         if (front < m.top2 + m.hs[0]) front = base
 
         out.bottom[0] = front
@@ -59,9 +62,8 @@ object Stack1Animation : StackAnimation {
         out.kind[0] = 0
         for (i in 1 until n) {
             val j = min(i, STACK1_PEEK_MAX)
-            val off = peekFirst + (j - 1) * peekRest
-            out.bottom[i] = (front + off).coerceAtMost(m.limit2)
-            out.scale[i] = (1f - 0.05f * j).coerceAtLeast(0.85f)
+            out.bottom[i] = front + peek * j
+            out.scale[i] = (1f - STACK1_PEEK_SCALE * j).coerceAtLeast(0.88f)
             out.kind[i] = 1
         }
         clampToLine(out, m.limit2)

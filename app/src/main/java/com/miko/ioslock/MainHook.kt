@@ -2308,7 +2308,7 @@ class MainHook : IXposedHookLoadPackage {
         root.getLocationOnScreen(rl)
         val hc = if (lc.height > 0) lc.height.toFloat() else 26f * d
         if (stackAnimation().labelPlacement == StackLabelPlacement.BELOW) {
-            val y = bottom0 + IOS18_LABEL_PAD_DP * d
+            val y = bottom0 + stackAnimation().labelPadDp * d
             lc.translationY = y - rl[1]
             // hilang saat tergulir melewati garis atas daftar; tanpa kartu 2 tidak ada judul
             val fadeTop = ((y + hc - smallTop) / hc).coerceIn(0f, 1f)

@@ -6,19 +6,6 @@ import kotlin.math.min
 // Stack2Animation.kt, OriginalStackAnimation.kt) supaya bisa diubah per file .kt tanpa
 // menyentuh MainHook. File ini hanya berisi tipe data dan bantuan yang dipakai bersama.
 
-// jarak maksimum (dp) tumpukan belakang mengintip di bawah kartu penuh terakhir (gaya Original)
-internal const val DOCK2_PEEK_DP = 17f
-
-// gaya Stack 2 (iOS 18): tebal tiap tepi tumpukan, pengecilannya, dan jarak judul ke kartu
-internal const val IOS18_PEEK_DP = 7f
-internal const val IOS18_SCALE_STEP = 0.045f
-internal const val IOS18_LABEL_PAD_DP = 6f
-
-// gaya Stack 1: kartu lama mengintip ke bawah di balik kartu depan seperti dek kartu,
-// berapa level yang terlihat, dan pengecilan tiap level
-internal const val STACK1_PEEK_DP = 18f
-internal const val STACK1_PEEK_MAX = 3
-internal const val STACK1_PEEK_SCALE = 0.03f
 // jarak (dp) antar kartu saat kartu belakang mulai terlihat (dipakai MainHook)
 internal const val STACK_SEP_FADE_DP = 18f
 
@@ -81,6 +68,9 @@ class StackCompose(
 interface StackAnimation {
     val backStyle: StackBackStyle
     val labelPlacement: StackLabelPlacement
+    // jarak (dp) judul "Notification Center" ke kartu 1 saat berada di bawah kartu 1 (gaya Stack 2).
+    // Didefinisikan di file gaya masing-masing agar mandiri.
+    val labelPadDp: Float get() = 0f
 
     /** tata letak keadaan 2 (dock tertutup, kartu masih menumpuk) */
     fun state2(m: StackMetrics): StackLayout
