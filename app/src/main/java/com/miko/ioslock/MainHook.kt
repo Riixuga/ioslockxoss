@@ -1387,12 +1387,12 @@ class MainHook : IXposedHookLoadPackage {
             return if (v is android.widget.AbsSeekBar) {
                 v.isEnabled
             } else {
-                val base = clsL.contains("seek") || clsL.contains("scrub") || clsL.contains("slider") || clsL.contains("timeline") ||
-                    idL.contains("seek") || idL.contains("scrub") || idL.contains("progress") || idL.contains("slider") ||
-                    idL.contains("timeline") || idL.contains("duration") || idL.contains("elapsed") ||
-                    idL.contains("position") || idL.contains("total")
-                base || (mediaAncestor && (clsL.contains("bar") || clsL.contains("progress") || clsL.contains("seek") ||
-                    idL.contains("bar") || idL.contains("progress") || idL.contains("seek")))
+                // konservatif: hanya anggap seek bar jika ada ancestor media/player
+                // dan nama kelas/id mengandung kata kunci seek/progress/slider.
+                if (!mediaAncestor) return false
+                clsL.contains("seek") || clsL.contains("scrub") || clsL.contains("slider") || clsL.contains("timeline") || clsL.contains("progress") || clsL.contains("bar") ||
+                    idL.contains("seek") || idL.contains("scrub") || idL.contains("slider") || idL.contains("timeline") || idL.contains("progress") || idL.contains("bar") ||
+                    idL.contains("duration") || idL.contains("elapsed") || idL.contains("position")
             }
         }
         fun visit(v: View, depth: Int) {
