@@ -2170,6 +2170,12 @@ class MainHook : IXposedHookLoadPackage {
                     cy += (lim - cy) * ea
                 }
             }
+            // jangan biarkan tepi atas kartu melewati batas atas (smallTop / bawah jam): saat animasi
+            // (terutama bounce karet + spring) kartu 1 bisa terdorong ke atas dan terpotong oleh clip.
+            // Kunci posisi agar top >= smallTop, sehingga tidak ada bagian kartu yang terpotong.
+            val topHalf = real * sy / 2f
+            val topLimit = smallTop + topHalf
+            if (cy < topLimit) cy = topLimit
             if (i == 0) {
                 c0Top = cy - real * sy / 2f
                 c0Bottom = cy + real * sy / 2f
@@ -2212,7 +2218,7 @@ class MainHook : IXposedHookLoadPackage {
 
             run {
                 val csy = cy
-                val iy0 = (real / 2f + (smallTop - csy) / s).toInt()
+                val iy0 = (real / 2f + (smallTop - csy) / sy.coerceAtLeast(0.01f)).toInt()
                 val bottomClip = if (Config.stable && rawH(card) > h + 2f) h.toInt().coerceIn(1, card.height) else card.height
                 val topClip = if (q > 0f && iy0 > 0) min(iy0, bottomClip - 1).coerceAtLeast(0) else 0
                 card.clipBounds = if (topClip > 0 || bottomClip < card.height) {
