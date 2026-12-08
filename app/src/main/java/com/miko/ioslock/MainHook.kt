@@ -453,6 +453,20 @@ class MainHook : IXposedHookLoadPackage {
         // Tangkap sentuhan di window shade
         hook(cl, shadeWindow, "dispatchTouchEvent", before = { p -> handleTouch(p) })
 
+        // Seek bar media player: paksa parent tidak mencuri geseran (drag to seek) pada setiap seek bar,
+        // termasuk di window/host lain, agar swipe seek berfungsi meski modul aktif.
+        hook(cl, "android.widget.AbsSeekBar", "onTouchEvent", before = { p ->
+            val v = p.thisObject as? View ?: return@hook
+            val ev = p.args.getOrNull(0) as? MotionEvent ?: return@hook
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN || ev.actionMasked == MotionEvent.ACTION_MOVE) {
+                var pp: ViewParent? = v.parent
+                while (pp != null) {
+                    try { pp.requestDisallowInterceptTouchEvent(true) } catch (_: Throwable) { }
+                    pp = pp.parent
+                }
+            }
+        })
+
         // Menu power: tombol "Reset UI" ditambahkan bila ada "Power Off" + "Restart"
         hook(cl, "android.view.WindowManagerGlobal", "addView", after = { p ->
             val v = p.args.getOrNull(0) as? View ?: return@hook
@@ -1356,15 +1370,18 @@ class MainHook : IXposedHookLoadPackage {
             val idName = try {
                 if (v.id != View.NO_ID) v.resources.getResourceEntryName(v.id) else ""
             } catch (_: Throwable) { "" }
+            val clsL = cls.lowercase()
+            val idL = idName.lowercase()
+            val mediaAncestor = hasMediaAncestor(v)
             val ok = if (v is android.widget.AbsSeekBar) {
                 v.isEnabled
             } else {
-                val clsL = cls.lowercase()
-                val idL = idName.lowercase()
-                clsL.contains("seek") || clsL.contains("scrub") || clsL.contains("slider") || clsL.contains("timeline") ||
+                val base = clsL.contains("seek") || clsL.contains("scrub") || clsL.contains("slider") || clsL.contains("timeline") ||
                     idL.contains("seek") || idL.contains("scrub") || idL.contains("progress") || idL.contains("slider") ||
                     idL.contains("timeline") || idL.contains("duration") || idL.contains("elapsed") ||
                     idL.contains("position") || idL.contains("total")
+                base || (mediaAncestor && (clsL.contains("bar") || clsL.contains("progress") || clsL.contains("seek") ||
+                    idL.contains("bar") || idL.contains("progress") || idL.contains("seek")))
             }
             if (ok) {
                 logT("seekHit", "${v.javaClass.simpleName}#${idName}", discrete = true)
@@ -1374,6 +1391,18 @@ class MainHook : IXposedHookLoadPackage {
         }
         logT("seekMiss", "target=${target.javaClass.simpleName}#${try { if (target.id != View.NO_ID) target.resources.getResourceEntryName(target.id) else "" } catch (_: Throwable) { "" }}", discrete = true)
         return null
+    }
+
+    private fun hasMediaAncestor(v: View): Boolean {
+        var p: ViewParent? = v.parent
+        while (p is View) {
+            val cls = p.javaClass.name.lowercase()
+            val id = try { if (p.id != View.NO_ID) p.resources.getResourceEntryName(p.id).lowercase() else "" } catch (_: Throwable) { "" }
+            if (cls.contains("media") || cls.contains("player") || id.contains("media") || id.contains("player") ||
+                id.contains("qs_media") || id.contains("media_controls")) return true
+            p = p.parent
+        }
+        return false
     }
 
     private fun findViewAt(root: View, rawX: Float, rawY: Float): View? {
