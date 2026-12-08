@@ -101,19 +101,15 @@ object OriginalStackAnimation : StackAnimation {
             y += g
         }
         val base = out.bottom[k - 1]
-        val maxPeek = DOCK2_PEEK_DP * m.density
-        val peek = (m.limit2 - base).coerceIn(m.minPeek, if (maxPeek > m.minPeek) maxPeek else m.minPeek)
-        // kartu belakang: mengintip sedikit ke bawah, berapa pun jumlah kartunya
+        // kartu belakang: kartu pertama ~20% di bawah kartu depan, sisanya ~5% bertingkat,
+        // hanya sampai baris batas (limit2)
+        val peekFirst = m.hs[0] * 0.20f
+        val peekRest = m.hs[0] * 0.05f
         for (i in k until n) {
             val j = i - k
-            val f = when {
-                i == n - 1 -> 1f
-                j == 0 -> 0.88f
-                j == 1 -> 0.98f
-                else -> 1f
-            }
-            out.bottom[i] = base + peek * f
-            out.scale[i] = 1f - m.scaleStep * min(j + 1, 3)
+            val off = peekFirst + j * peekRest
+            out.bottom[i] = (base + off).coerceAtMost(m.limit2)
+            out.scale[i] = (1f - 0.05f * (j + 1)).coerceAtLeast(0.85f)
             out.kind[i] = 1
         }
         clampToLine(out, m.limit2)

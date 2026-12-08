@@ -44,11 +44,14 @@ object Stack1Animation : StackAnimation {
             val maxBase = maxOfLine(m.limit2 - (if (n > 1) m.minPeek else 0f), m.top2 + m.hs[0])
             min(y, maxBase)
         }
-        // kartu lama mengintip ke bawah di balik kartu depan: tiap level lebih rendah dan
-        // lebih kecil, dan kartu depan naik secukupnya supaya level paling bawah tetap di garis merah
-        val peek = STACK1_PEEK_DP * m.density
+        // kartu lama mengintip ke bawah di balik kartu depan: kartu 2 muncul ~20% di bawah kartu 1,
+        // kartu 3 dst. hanya ~5% di bawah kartu sebelumnya (peek), dan kartu depan naik secukupnya
+        // supaya level paling bawah tetap di garis merah
+        val peekFirst = m.hs[0] * 0.20f
+        val peekRest = m.hs[0] * 0.05f
         val levels = min(n - 1, STACK1_PEEK_MAX)
-        var front = min(base, m.limit2 - peek * levels)
+        val totalPeek = peekFirst + peekRest * (levels - 1).coerceAtLeast(0)
+        var front = min(base, m.limit2 - totalPeek)
         if (front < m.top2 + m.hs[0]) front = base
 
         out.bottom[0] = front
@@ -56,8 +59,9 @@ object Stack1Animation : StackAnimation {
         out.kind[0] = 0
         for (i in 1 until n) {
             val j = min(i, STACK1_PEEK_MAX)
-            out.bottom[i] = front + peek * j
-            out.scale[i] = (1f - STACK1_PEEK_SCALE * j).coerceAtLeast(0.88f)
+            val off = peekFirst + (j - 1) * peekRest
+            out.bottom[i] = (front + off).coerceAtMost(m.limit2)
+            out.scale[i] = (1f - 0.05f * j).coerceAtLeast(0.85f)
             out.kind[i] = 1
         }
         clampToLine(out, m.limit2)

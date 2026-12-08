@@ -46,11 +46,14 @@ object Stack2Animation : StackAnimation {
         out.bottom[0] = base
         out.scale[0] = 1f
         out.kind[0] = 0
-        // iOS 18: tepi tumpukan terselip di bawah kartu depan, hanya 2 tepi tipis yang terlihat
+        // kartu 2 muncul ~20% di bawah kartu 1, kartu 3 dst. hanya ~5% di bawahnya
+        val peekFirst = m.hs[0] * 0.20f
+        val peekRest = m.hs[0] * 0.05f
         for (i in 1 until n) {
             val j = min(i, 2)
-            out.bottom[i] = base + IOS18_PEEK_DP * m.density * j
-            out.scale[i] = 1f - IOS18_SCALE_STEP * j
+            val off = peekFirst + (j - 1) * peekRest
+            out.bottom[i] = (base + off).coerceAtMost(m.limit2)
+            out.scale[i] = (1f - 0.05f * j).coerceAtLeast(0.85f)
             out.kind[i] = 1
         }
         clampToLine(out, m.limit2)
