@@ -2213,9 +2213,13 @@ class MainHook : IXposedHookLoadPackage {
             // jangan biarkan tepi atas kartu melewati batas atas (smallTop / bawah jam): saat animasi
             // (terutama bounce karet + spring) kartu 1 bisa terdorong ke atas dan terpotong oleh clip.
             // Kunci posisi agar top >= smallTop, sehingga tidak ada bagian kartu yang terpotong.
-            val topHalf = real * sy / 2f
-            val topLimit = smallTop + topHalf
-            if (cy < topLimit) cy = topLimit
+            // hanya saat animasi lepas-jari (bounce karet + spring); pada scroll normal
+            // kartu harus tetap bisa naik melewati batas atas (state 3).
+            if (animRunning) {
+                val topHalf = real * sy / 2f
+                val topLimit = smallTop + topHalf
+                if (cy < topLimit) cy = topLimit
+            }
             if (i == 0) {
                 c0Top = cy - real * sy / 2f
                 c0Bottom = cy + real * sy / 2f
