@@ -1400,7 +1400,7 @@ class MainHook : IXposedHookLoadPackage {
             val id = try { if (p.id != View.NO_ID) p.resources.getResourceEntryName(p.id).lowercase() else "" } catch (_: Throwable) { "" }
             if (cls.contains("media") || cls.contains("player") || id.contains("media") || id.contains("player") ||
                 id.contains("qs_media") || id.contains("media_controls")) return true
-            p = p.parent
+            p = (p as View).parent
         }
         return false
     }
