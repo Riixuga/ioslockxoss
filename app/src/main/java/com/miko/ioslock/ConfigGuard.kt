@@ -147,6 +147,10 @@ object Config {
 
     // pil kaca (blur) di belakang teks "N Notifications" (matikan: setprop debug.ioslock.pill 0)
     val pillOn: Boolean get() = prop("debug.ioslock.pill") != "0"
+    // ujung pil yang menunjuk ke tumpukan notifikasi (matikan: setprop debug.ioslock.pilltip 0)
+    val pillTip: Boolean get() = prop("debug.ioslock.pilltip") != "0"
+    // panjang ujung pil (dp)
+    val pillTipDp: Float get() = prop("debug.ioslock.pilltipdp").toFloatOrNull() ?: 9f
     // radius blur (px) dan tint putih (alpha 0..255) pil
     val pillBlurPx: Float get() = prop("debug.ioslock.pillblur").toFloatOrNull() ?: 60f
     val pillTintA: Int get() = prop("debug.ioslock.pilltint").toIntOrNull() ?: 56

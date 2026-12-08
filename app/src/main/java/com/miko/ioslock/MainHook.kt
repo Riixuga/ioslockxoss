@@ -181,6 +181,8 @@ class MainHook : IXposedHookLoadPackage {
 
     // pil kaca di belakang teks "N Notifications"
     private var pill: PillView? = null
+    // ujung pil yang menunjuk ke tumpukan notifikasi
+    private var pillTip: PillTipView? = null
     private var pillBlur: Drawable? = null
     private var pillBlurTries = 0
     private var pillCreatedAt = 0L
@@ -1959,6 +1961,8 @@ class MainHook : IXposedHookLoadPackage {
         val toPill = Config.pillOn && pg[2] > 1f && pg[3] > 1f
         val origin: Float
         if (toPill) {
+            // tepi bawah pil: kartu dikecilkan setinggi pil, jadi titik tengahnya jatuh tepat
+            // di titik tengah pil (lihat perhitungan 'center' di bawah)
             origin = pg[1] + pg[3]
         } else {
             var o = dm.heightPixels * Config.originFrac
@@ -2061,7 +2065,11 @@ class MainHook : IXposedHookLoadPackage {
                 val sy0 = if (toPill) (pg[3] / real).coerceIn(0.05f, 1f) else openScale
                 bsx = sx0 + (s - sx0) * ea
                 bsy = sy0 + (s - sy0) * ea
-                center = bottoms[i] - h * bsy / 2f
+                // v1.3: pusat grow-in bertumpu pada titik tengah pil. Kartu ditarik ke (pillCX, pillCY),
+                // bukan ke tepi bawah pil, jadi kartu yang tinggi terlihatnya terpotong (Stack 1 & 2)
+                // tetap mengecil ke pusat yang sama dan dock seolah tumbuh dari tengah pil.
+                center = if (toPill) pillCY + ((finals[i] - h * s / 2f) - pillCY) * ea
+                    else bottoms[i] - h * bsy / 2f
             }
             val sx = bsx * (1f - jl * 0.7f) * (1f + squishV * Config.overWide)
             val sy = bsy * (1f + jl) * (1f - squishV)
@@ -2160,12 +2168,21 @@ class MainHook : IXposedHookLoadPackage {
         if (count == 1) "\u2022 1 Notification" else "\u2022 $count Notifications"
 
     private fun ensureLabels(root: ViewGroup) {
-        if (labelCenter?.parent === root && labelCount?.parent === root && pill?.parent === root) return
+        if (labelCenter?.parent === root && labelCount?.parent === root && pill?.parent === root &&
+            pillTip?.parent === root
+        ) return
         if (!root.isAttachedToWindow) return
         (labelCenter?.parent as? ViewGroup)?.removeView(labelCenter)
         (labelCount?.parent as? ViewGroup)?.removeView(labelCount)
         (pill?.parent as? ViewGroup)?.removeView(pill)
+        (pillTip?.parent as? ViewGroup)?.removeView(pillTip)
         val ctx = root.context
+
+        // ujung pil dipasang paling bawah supaya menempel di belakang kaca pil, tidak menimpanya
+        val tip = PillTipView(ctx)
+        tip.visibility = View.INVISIBLE
+        root.addView(tip, ViewGroup.LayoutParams(2, 2))
+        pillTip = tip
 
         // pil dipasang lebih dulu dari teks, jadi teks selalu tergambar di atas pil
         val pv = PillView(ctx)
@@ -2259,6 +2276,19 @@ class MainHook : IXposedHookLoadPackage {
 
         // pil dihitung dulu supaya popS / popA yang dipakai teks di frame ini sudah terbaru
         updatePill(root, a, count, rl)
+
+        // ujung pil menunjuk ke tumpukan notifikasi: pil di atas tumpukan -> ujung ke bawah,
+        // pil di bawah tumpukan -> ujung ke atas. Saat pil menempel/masuk ke tumpukan, ujung hilang.
+        val stackBottom = dm.heightPixels *
+            (if (Config.dockStack2 && !soloMedia) Config.deckFrac else Config.listBottomFrac)
+        val pillMidY = pillGeo[1] + pillGeo[3] / 2f
+        val above = targetTop - pillMidY
+        val below = pillMidY - stackBottom
+        val tipDir = if (above >= below) 1 else -1
+        val tipGap = max(above, below) - pillGeo[3] / 2f
+        val tipA = ((tipGap - 2f * d) / (10f * d)).coerceIn(0f, 1f) *
+            (if (Config.pillOn && count > 0) pillFade(a) else 0f)
+        updatePillTip(pillGeo, rl, tipA, tipDir, d)
 
         val pvN = pill
         val gt = if (Config.pillOn) pillGrowT(a) else 0f
@@ -2715,12 +2745,116 @@ class MainHook : IXposedHookLoadPackage {
     }
 
     private fun hidePill(fade: Boolean = false) {
+        pillTip?.let { if (it.visibility != View.INVISIBLE) it.visibility = View.INVISIBLE }
         val pv = pill ?: return
         if (fade) {
             pv.hideBouncy()
         } else {
             pv.cancelAnimations()
             if (pv.visibility != View.INVISIBLE) pv.visibility = View.INVISIBLE
+        }
+    }
+
+    // Ujung pil: daun kecil di sisi pil yang menghadap tumpukan notifikasi.
+    // dir = 1 -> ujung di tepi bawah pil (pil di atas tumpukan), dir = -1 -> ujung di tepi atas.
+    private fun updatePillTip(pr: FloatArray, rl: IntArray, alpha: Float, dir: Int, d: Float) {
+        val t = pillTip ?: return
+        val pv = pill
+        if (!Config.pillTip || alpha < 0.02f || pr[2] < 2f || pr[3] < 2f ||
+            pv == null || pv.visibility != View.VISIBLE
+        ) {
+            if (t.visibility != View.INVISIBLE) t.visibility = View.INVISIBLE
+            return
+        }
+        // pakai posisi pil yang benar-benar terlihat (sudah termasuk naik-turun dan tarikan karet),
+        // supaya ujung selalu menempel di tepi pil
+        val pillH = if (pv.height > 2) pv.height.toFloat() else pr[3]
+        val pillW = if (pv.width > 2) pv.width.toFloat() else pr[2]
+        val pillTop = pv.translationY + rl[1]
+        val pillCX = pv.translationX + rl[0] + pillW / 2f
+        val tipH = (Config.pillTipDp * d).coerceAtLeast(1f)
+        val tipW = (pillH * 0.62f).coerceIn(9f * d, 20f * d)
+        val overlap = (tipH * 0.35f).coerceAtMost(pillH * 0.3f)
+        val w = tipW.toInt().coerceAtLeast(2)
+        val h = (tipH + overlap).toInt().coerceAtLeast(2)
+        val top = if (dir >= 0) pillTop + pillH - overlap else pillTop - tipH
+        val lp = t.layoutParams
+        if (lp != null && (lp.width != w || lp.height != h)) {
+            lp.width = w
+            lp.height = h
+            t.requestLayout()
+        }
+        t.dir = dir
+        t.setTint(Config.pillTintA, Config.pillBorderA)
+        t.visibility = View.VISIBLE
+        t.alpha = alpha
+        t.translationX = pillCX - rl[0] - w / 2f
+        t.translationY = top - rl[1]
+        // ikut membesar / memantul bersama pil, dengan titik putar di tengah pil
+        t.pivotX = w / 2f
+        t.pivotY = (pillTop + pillH / 2f) - top
+        t.scaleX = pv.scaleX
+        t.scaleY = pv.scaleY
+    }
+
+    // daun kecil penunjuk arah tumpukan notifikasi (digambar di belakang pil)
+    private class PillTipView(ctx: Context) : View(ctx) {
+        private val d = ctx.resources.displayMetrics.density
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val path = Path()
+        private var tintA = 56
+        private var edgeA = 110
+
+        var dir = 1
+            set(v) {
+                if (v != field) {
+                    field = v
+                    invalidate()
+                }
+            }
+
+        init {
+            isClickable = false
+            isFocusable = false
+        }
+
+        fun setTint(fill: Int, edge: Int) {
+            val f = fill.coerceIn(0, 255)
+            val e = edge.coerceIn(0, 255)
+            if (f != tintA || e != edgeA) {
+                tintA = f
+                edgeA = e
+                invalidate()
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w < 1f || h < 1f) return
+            val hw = w / 2f
+            path.reset()
+            if (dir >= 0) {
+                // pangkal di atas (di dalam pil), ujung melengkung ke bawah
+                path.moveTo(0f, 0f)
+                path.cubicTo(hw * 0.14f, h * 0.52f, hw * 0.76f, h * 0.68f, hw, h)
+                path.cubicTo(hw * 1.24f, h * 0.68f, w - hw * 0.14f, h * 0.52f, w, 0f)
+            } else {
+                // pangkal di bawah (di dalam pil), ujung melengkung ke atas
+                path.moveTo(0f, h)
+                path.cubicTo(hw * 0.14f, h * 0.48f, hw * 0.76f, h * 0.32f, hw, 0f)
+                path.cubicTo(hw * 1.24f, h * 0.32f, w - hw * 0.14f, h * 0.48f, w, h)
+            }
+            path.close()
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(tintA, 255, 255, 255)
+            canvas.drawPath(path, paint)
+            if (edgeA > 0) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1f * d
+                paint.color = Color.argb((edgeA * 0.8f).toInt(), 255, 255, 255)
+                canvas.drawPath(path, paint)
+            }
         }
     }
 

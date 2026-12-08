@@ -6,7 +6,7 @@ import java.util.Locale
 
 /** Informasi aplikasi (dipakai di halaman About dan laporan bug). */
 object AppInfo {
-    const val VERSION = "1.2"
+    const val VERSION = "1.3"
     const val AUTHOR = "Miko Batagor"
     const val CHANNEL_NAME = "Batagor stuff"
     const val CHANNEL_URL = "https://t.me/jstzrvxstuff"
@@ -289,49 +289,14 @@ object Strings {
         "wn_fixes" to arrayOf("Bug fixes", "Perbaikan bug", "إصلاح الأخطاء"),
         "wn_new" to arrayOf("New", "Tambahan", "الجديد"),
         "wn_fix1" to arrayOf(
-            "Notifications no longer slide down or leave a gap when the dock opens; each card now moves straight to its place in the open list.",
-            "Notifikasi tidak lagi melorot ke bawah atau menyisakan celah saat dock dibuka; tiap kartu langsung bergerak ke tempatnya di daftar.",
-            "لم تعد الإشعارات تنزلق إلى الأسفل أو تترك فراغًا عند فتح الحزمة؛ كل بطاقة تنتقل الآن مباشرة إلى مكانها في القائمة."
-        ),
-        "wn_fix2" to arrayOf(
-            "The closed stack now shows as one fine edge behind the last full notification, so the fourth card and beyond no longer spill past the bottom of the screen.",
-            "Tumpukan saat tertutup kini hanya menampilkan satu tepi tipis di belakang notifikasi penuh terakhir, jadi kartu ke-4 dan seterusnya tidak lagi meluber ke bawah layar.",
-            "تظهر الحزمة المغلقة الآن كحافة رقيقة واحدة خلف آخر إشعار مكتمل، فلن تتجاوز البطاقة الرابعة وما بعدها حدود أسفل الشاشة."
-        ),
-        "wn_fix3" to arrayOf(
-            "Fixed cards 4 and beyond getting stuck behind the card in front of them; they now wait in place, then follow smoothly with the gap easing in while you swipe.",
-            "Memperbaiki kartu ke-4 dan seterusnya yang tersangkut di belakang kartu depannya; sekarang kartu menunggu di tempatnya lalu ikut bergerak halus dengan jarak yang mengalir saat di-swipe.",
-            "إصلاح تعليق البطاقات من الرابعة فما بعد خلف البطاقة التي أمامها؛ تنتظر الآن في مكانها ثم تتحرك بسلاسة مع تباعد متدرّج أثناء السحب."
-        ),
-        "wn_fix4" to arrayOf(
-            "A scrollable notification list no longer jumps up and leaves a gap at the bottom; the squish and bounce now feel the same on every list.",
-            "Daftar notifikasi yang bisa digulir tidak lagi terangkat dan meninggalkan celah di bawah; efek pepat dan pantulannya kini sama untuk semua daftar.",
-            "لم تعد قائمة الإشعارات القابلة للتمرير ترتفع وتترك فراغًا في الأسفل؛ تأثير الانضغاط والارتداد صار واحدًا لكل القوائم."
-        ),
-        "wn_fix5" to arrayOf(
-            "System notifications such as screen recording or the flashlight now count as a single notification, so the pill no longer shows an inflated number.",
-            "Notifikasi sistem seperti rekam layar atau senter sekarang dihitung satu, jadi pil tidak lagi menampilkan jumlah yang kebesaran.",
-            "الإشعارات النظامية مثل تسجيل الشاشة أو المصباح تُحتسب الآن كإشعار واحد، فلن تعرض الكبسولة رقمًا مبالغًا فيه."
+            "The dock now grows out of the exact center of the notification pill, so the cards shrink to and come back from the middle of the pill instead of its lower edge, even when the pill is moved.",
+            "Dock sekarang tumbuh dari titik tengah pil notifikasi, jadi kartu mengecil dan kembali ke bagian tengah pil (bukan tepi bawahnya), termasuk saat posisi pil digeser.",
+            "تنمو الحزمة الآن من مركز كبسولة الإشعارات، فتنكمش البطاقات وتعود إلى وسط الكبسولة بدلًا من حافتها السفلية، حتى لو غيّرت موضع الكبسولة."
         ),
         "wn_new1" to arrayOf(
-            "Cards fade in gradually as the notification dock opens, following the pill; the stack behind appears one card at a time.",
-            "Kartu memudar masuk bertahap saat dock notifikasi dibuka, mengikuti pil; tumpukan di belakangnya muncul satu per satu.",
-            "تظهر البطاقات تدريجيًا عند فتح حزمة الإشعارات مع الكبسولة، وتظهر الحزمة خلفها بطاقةً تلو الأخرى."
-        ),
-        "wn_new2" to arrayOf(
-            "The media player card now grows out of the mini player and fades together with the pill, just like notification cards.",
-            "Kartu media player sekarang tumbuh dari mini player dan memudar bersama pil, sama seperti kartu notifikasi.",
-            "بطاقة مشغّل الوسائط تنمو الآن من المشغّل المصغّر وتتلاشى مع الكبسولة، تمامًا كبطاقات الإشعارات."
-        ),
-        "wn_new3" to arrayOf(
-            "Pulling the pill down or swiping it sideways at the page edge gives a soft rubber effect, and the pill bounces gently when it comes back after closing.",
-            "Menarik pil ke bawah atau menggesernya ke samping di ujung halaman memberi efek karet yang lembut, dan pil memantul halus saat muncul kembali setelah ditutup.",
-            "سحب الكبسولة إلى الأسفل أو جانبيًا عند حد الصفحة يمنح تأثيرًا مطاطيًا ناعمًا، وترتد الكبسولة بلطف عند عودتها بعد الإغلاق."
-        ),
-        "wn_new4" to arrayOf(
-            "Pushing the stack past the end of the list squishes it like jelly against the bottom, then it springs back.",
-            "Mendorong tumpukan melewati ujung daftar membuatnya pepat seperti jelly, lalu memantul kembali.",
-            "دفع الحزمة بعد نهاية القائمة يجعلها تنضغط كالهلام ثم ترتد إلى مكانها."
+            "The pill has a small pointer that faces the notification dock: it points down when the pill sits above the notifications and up when it sits below them.",
+            "Pil punya ujung kecil yang mengarah ke dock notifikasi: menunjuk ke bawah saat pil ada di atas notifikasi, dan ke atas saat pil ada di bawahnya.",
+            "للكبسولة طرف صغير يتجه نحو حزمة الإشعارات: يتجه لأسفل عندما تكون الكبسولة فوق الإشعارات، ولأعلى عندما تكون تحتها."
         ),
         "problem_required" to arrayOf(
             "Please describe the problem first",
