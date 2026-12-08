@@ -1373,48 +1373,34 @@ class MainHook : IXposedHookLoadPackage {
     }
 
     // deteksi apakah titik sentuh berada di atas seek bar / progress bar media player.
-    // traversal menyeluruh (bukan hanya jalur topmost) agar seek bar yang tertutup overlay
-    // tetap terdeteksi.
+    // Hanya jalur topmost view (findViewAt) + parent chain, agar view seek bar yang
+    // berada di BELAKANG overlay (mis. pil) tidak salah terdeteksi.
     private fun findSeekBarView(root: View, rawX: Float, rawY: Float): View? {
-        var best: View? = null
-        var bestDepth = -1
-        fun isSeek(v: View): Boolean {
+        val target = findViewAt(root, rawX, rawY) ?: return null
+        var v: View? = target
+        while (v != null) {
             val cls = v.javaClass.name
-            val idName = try { if (v.id != View.NO_ID) v.resources.getResourceEntryName(v.id) else "" } catch (_: Throwable) { "" }
+            val idName = try {
+                if (v.id != View.NO_ID) v.resources.getResourceEntryName(v.id) else ""
+            } catch (_: Throwable) { "" }
             val clsL = cls.lowercase()
             val idL = idName.lowercase()
             val mediaAncestor = hasMediaAncestor(v)
-            return if (v is android.widget.AbsSeekBar) {
+            val ok = if (v is android.widget.AbsSeekBar) {
                 v.isEnabled
             } else {
-                // konservatif: hanya anggap seek bar jika ada ancestor media/player
-                // dan nama kelas/id mengandung kata kunci seek/progress/slider.
-                if (!mediaAncestor) return false
+                if (!mediaAncestor) return null  // jangan bypass di luar konteks media
                 clsL.contains("seek") || clsL.contains("scrub") || clsL.contains("slider") || clsL.contains("timeline") || clsL.contains("progress") || clsL.contains("bar") ||
                     idL.contains("seek") || idL.contains("scrub") || idL.contains("slider") || idL.contains("timeline") || idL.contains("progress") || idL.contains("bar") ||
                     idL.contains("duration") || idL.contains("elapsed") || idL.contains("position")
             }
-        }
-        fun visit(v: View, depth: Int) {
-            if (!v.isShown) return
-            val loc = IntArray(2)
-            v.getLocationOnScreen(loc)
-            if (rawX < loc[0] || rawY < loc[1] || rawX >= loc[0] + v.width || rawY >= loc[1] + v.height) return
-            if (isSeek(v) && depth > bestDepth) {
-                best = v; bestDepth = depth
+            if (ok) {
+                logT("seekHit", "${v.javaClass.simpleName}#${idName}", discrete = true)
+                return v
             }
-            if (v is ViewGroup) {
-                for (i in 0 until v.childCount) visit(v.getChildAt(i), depth + 1)
-            }
+            v = v.parent as? View
         }
-        visit(root, 0)
-        if (best != null) {
-            val idName = try { if (best!!.id != View.NO_ID) best!!.resources.getResourceEntryName(best!!.id) else "" } catch (_: Throwable) { "" }
-            logT("seekHit", "${best!!.javaClass.simpleName}#${idName}", discrete = true)
-            return best
-        }
-        val target = findViewAt(root, rawX, rawY)
-        logT("seekMiss", "target=${target?.javaClass?.simpleName}#${try { if (target?.id != null && target.id != View.NO_ID) target.resources.getResourceEntryName(target.id) else "" } catch (_: Throwable) { "" }}", discrete = true)
+        logT("seekMiss", "target=${target.javaClass.simpleName}#${try { if (target.id != View.NO_ID) target.resources.getResourceEntryName(target.id) else "" } catch (_: Throwable) { "" }}", discrete = true)
         return null
     }
 
