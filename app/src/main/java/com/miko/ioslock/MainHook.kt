@@ -210,6 +210,7 @@ class MainHook : IXposedHookLoadPackage {
     private var pillMediaTarget = 0f
     private var pillTouch = false
     private var pillTaken = false
+    private var seekTouchActive = false
     private var pillInRect = false
     private var pillStartX = 0f
     private var pillStartT = 0f
@@ -974,6 +975,16 @@ class MainHook : IXposedHookLoadPackage {
         val d = dm.density
         val a = ev.actionMasked
 
+        // sentuhan yang dimulai pada seek bar media player: biarkan System UI menanganinya
+        // (agar bisa slide untuk seek), jangan ditelan gestur modul.
+        if (a == MotionEvent.ACTION_DOWN) {
+            seekTouchActive = isSeekBarTouch(root, ev.rawX, ev.rawY)
+        }
+        if (seekTouchActive) {
+            if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) seekTouchActive = false
+            return
+        }
+
         lastTouchAt = SystemClock.uptimeMillis()
         if (a == MotionEvent.ACTION_DOWN) {
             armWatchdog()
@@ -1309,6 +1320,39 @@ class MainHook : IXposedHookLoadPackage {
             XposedBridge.invokeOriginalMethod(p.method, p.thisObject, arrayOf<Any?>(c))
             c.recycle()
         } catch (t: Throwable) { log("cancel gagal: $t") }
+    }
+
+    // deteksi apakah titik sentuh berada di atas seek bar / progress bar media player
+    private fun isSeekBarTouch(root: View, rawX: Float, rawY: Float): Boolean {
+        val target = findViewAt(root, rawX, rawY) ?: return false
+        var v: View? = target
+        while (v != null) {
+            val cls = v.javaClass.name
+            if (v is android.widget.AbsSeekBar) return true
+            if (cls.contains("Seek", ignoreCase = true) || cls.contains("Scrub", ignoreCase = true)) return true
+            val idName = try {
+                if (v.id != View.NO_ID) v.resources.getResourceEntryName(v.id) else ""
+            } catch (_: Throwable) { "" }
+            if (idName.contains("seek", ignoreCase = true) || idName.contains("scrub", ignoreCase = true) ||
+                idName.contains("progress", ignoreCase = true)) return true
+            v = v.parent as? View
+        }
+        return false
+    }
+
+    private fun findViewAt(root: View, rawX: Float, rawY: Float): View? {
+        if (!root.isShown) return null
+        val loc = IntArray(2)
+        root.getLocationOnScreen(loc)
+        if (rawX < loc[0] || rawY < loc[1] || rawX >= loc[0] + root.width || rawY >= loc[1] + root.height) return null
+        if (root is ViewGroup) {
+            for (i in root.childCount - 1 downTo 0) {
+                val child = root.getChildAt(i)
+                val found = findViewAt(child, rawX, rawY)
+                if (found != null) return found
+            }
+        }
+        return root
     }
 
     // ---- pengaman gestur / animasi menggantung ----
