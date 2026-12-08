@@ -133,6 +133,9 @@ object Config {
     val scaleStep: Float get() = prop("debug.ioslock.scalestep").toFloatOrNull() ?: 0.035f
     // posisi teks "N Notifications", dan apakah tetap tampil saat kartu muncul
     val countFrac: Float get() = prop("debug.ioslock.countfrac").toFloatOrNull() ?: 0.845f
+    // keadaan 2: garis merah tumpukan (tepi bawah kartu belakang). Berdiri sendiri, tidak ikut
+    // posisi pil, jadi menggeser pil tidak menggeser kartu di belakang kartu 1.
+    val deckFrac: Float get() = prop("debug.ioslock.deckfrac").toFloatOrNull() ?: 0.845f
     val countAlways: Boolean get() = prop("debug.ioslock.countalways") == "1"
     // teks "Notification Center": jarak dari tepi kiri (dp) dan ukuran (sp)
     val labelLeftDp: Float get() = prop("debug.ioslock.labelleftdp").toFloatOrNull() ?: 28f

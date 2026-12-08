@@ -1921,7 +1921,9 @@ class MainHook : IXposedHookLoadPackage {
         // v0.69: garis merah (Config.countFrac) jadi acuan tepi bawah kartu paling bawah. Stack 1 & 2
         // tidak boleh melewatinya pada keadaan mana pun, jadi batas tata letaknya ikut diturunkan.
         val dockStyle = Config.dockStack2 && !soloMedia
-        val limitUse = if (dockStyle) min(limit, dm.heightPixels * Config.countFrac) else limit
+        // garis merah tumpukan keadaan 2 berdiri sendiri (Config.deckFrac): menggeser posisi pil
+        // (countFrac) tidak ikut menggeser kartu di belakang kartu 1
+        val limitUse = if (dockStyle) min(limit, dm.heightPixels * Config.deckFrac) else limit
         val bottom2Use = if (dockStyle) min(bottom2, limitUse) else bottom2
         val minPeek = Config.minPeekDp * d
         val slide = (1f - a) * Config.slideDp * d
@@ -2108,7 +2110,10 @@ class MainHook : IXposedHookLoadPackage {
                 // (q mendekati 1) selalu terlihat.
                 val sep = bottoms[i] - bottoms[i - 1]
                 val keep = ((q - 0.85f) / 0.15f).coerceIn(0f, 1f)
-                vis *= max((sep / (STACK_SEP_FADE_DP * d)).coerceIn(0f, 1f), keep)
+                // saat buka/tutup (a < 1) kartu belakang keluar dari pil: tidak disaring jarak,
+                // supaya ikut terlihat tumbuh dari pil bersama kartu 1
+                val sepFade = if (a < 0.999f) 1f else (sep / (STACK_SEP_FADE_DP * d)).coerceIn(0f, 1f)
+                vis *= max(sepFade, keep)
             }
             applyCardFade(card, vis)
 

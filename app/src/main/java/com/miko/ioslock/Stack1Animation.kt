@@ -12,16 +12,11 @@ import kotlin.math.min
  *   seperti dek kartu (tiap kartu lebih rendah dan lebih kecil), jadi tumpukan sudah terlihat
  *   sebelum dibuka. Kartu depan naik secukupnya supaya kartu paling belakang tetap di garis merah.
  * - keadaan 3: daftar penuh dengan jarak kecil, mengalir ke bawah dari garis atas daftar.
- * - membuka tumpukan: kartu 1 naik dari pil, lalu kartu 2 dst. tumbuh keluar dari baliknya.
+ * - membuka/menutup tumpukan: seluruh kartu (termasuk yang di belakang kartu 1) keluar dari
+ *   pil notification, dengan susunan yang sudah persis seperti keadaan 2.
  * - garis merah (StackMetrics.limit2 / limit3): tidak ada kartu yang turun melewatinya.
  */
 object Stack1Animation : StackAnimation {
-
-    /**
-     * Seberapa jauh animasi buka kartu 1 berjalan (0..1) sebelum kartu 2 dst. mulai keluar
-     * dari balik kartu 1. Naikkan untuk jeda lebih lama, turunkan agar lebih serempak.
-     */
-    private const val GROW_DELAY = 0.35f
 
     override val backStyle = StackBackStyle.FLAT
 
@@ -106,21 +101,16 @@ object Stack1Animation : StackAnimation {
             c.outFinal[i] = c.outBottom[i]
             c.outOpen[i] = 1f
         }
-        // ANIMASI BUKA (c.a: 0 -> 1)
-        // kartu 1 naik dari pil lebih dulu, lalu kartu 2 dst. tumbuh keluar dari balik kartu 1
-        // (tidak naik sendiri-sendiri dari dasar layar), seperti tumpukan kartu di video referensi.
+        // ANIMASI BUKA/TUTUP (c.a: 0 <-> 1)
+        // seluruh tumpukan keluar dari pil notification (dan masuk kembali ke pil saat ditutup):
+        // semua kartu memakai satu progres yang sama, jadi susunan kartu di belakang kartu 1 tetap
+        // seperti keadaan 2 - menggeser pil tidak mengubah posisi kartu satu terhadap yang lain.
         if (c.a < 1f) {
             val a0 = (c.a * c.firstSpeed).coerceAtMost(1f)
             val e0 = openProgress(0, n, a0, c.openStagger)
-            val b0 = c.origin + (c.outFinal[0] - c.origin) * e0
-            c.outOpen[0] = e0
-            c.outBottom[0] = b0
-
-            val grow = smoothStep(((c.a - GROW_DELAY) / (1f - GROW_DELAY)).coerceIn(0f, 1f)) * e0
-            val front = c.outFinal[0]
-            for (i in 1 until n) {
-                c.outBottom[i] = b0 + (c.outFinal[i] - front) * grow
-                c.outOpen[i] = 1f
+            for (i in 0 until n) {
+                c.outBottom[i] = c.origin + (c.outFinal[i] - c.origin) * e0
+                c.outOpen[i] = e0
             }
         }
     }
