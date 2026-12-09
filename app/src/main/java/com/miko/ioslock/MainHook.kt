@@ -626,12 +626,13 @@ class MainHook : IXposedHookLoadPackage {
 
     // ---- setting gear ----
 
-    private fun shouldForceGear(): Boolean = Config.gesture && Config.gearForce && barState == 1
+    private fun shouldForceGear(): Boolean = Config.gesture && Config.gearForce && (barState == 1 || albumWallpaperMode)
 
     private fun shouldUnlimit(): Boolean = Config.gesture && Config.unlimit && onKeyguardState()
 
     // "1" = jam biasa (kecil), "0" = jam tinggi
     private fun desiredGear(): String {
+    if (albumWallpaperMode) return "1"
     val gq = if (fourState()) progress - 2f else qOf(progress)
     return if (gq >= Config.gearAt) "1" else "0"
 }
@@ -1034,7 +1035,9 @@ class MainHook : IXposedHookLoadPackage {
         val root = p.thisObject as? View ?: return
         // mode wallpaper album art: tap di mana saja menutup mode
         if (albumWallpaperMode && ev.actionMasked == MotionEvent.ACTION_DOWN) {
-            toggleAlbumWallpaper(false)
+            val row = mediaRowRef?.get()
+            val inside = row != null && pointInView(row, ev.rawX, ev.rawY)
+            if (!inside) toggleAlbumWallpaper(false)
         }
         if (!Config.gesture) { if (applied) { progress = 0f; scrollY = 0f; applyState() }; return }
         val dm = root.resources.displayMetrics
@@ -1814,13 +1817,13 @@ class MainHook : IXposedHookLoadPackage {
                             }
                             hideOriginalCover()
                             val mr = mediaRowRef?.get()
-                            makeTransparent(mr)
-                            val mrParent = mr?.parent as? View
-                            if (mrParent != null && mrParent !== root) makeTransparent(mrParent)
+                            // buat media player tembus ke background warna blur statis
+                            makeTransparentTree(mr)
+                            makeTransparentAncestors(mr, root)
                             val cv = findClockView(root)
+                            // jam tetap di depan wallpaper, hanya background-nya yang transparan
                             makeTransparent(cv)
-                            val cvParent = cv?.parent as? View
-                            if (cvParent != null && cvParent !== root) makeTransparent(cvParent)
+                            makeTransparentAncestors(cv, root)
                         }
                     }
                 } else {
@@ -2932,11 +2935,34 @@ class MainHook : IXposedHookLoadPackage {
         albumOriginalCover = null
     }
 
+    private fun pointInView(v: View, rawX: Float, rawY: Float): Boolean {
+        val loc = IntArray(2)
+        v.getLocationOnScreen(loc)
+        return rawX >= loc[0] && rawX <= loc[0] + v.width &&
+            rawY >= loc[1] && rawY <= loc[1] + v.height
+    }
+
     private fun makeTransparent(v: View?) {
         if (v == null) return
         if (!albumTransparentViews.containsKey(v)) albumTransparentViews[v] = v.background
         v.background = null
         try { v.setBackgroundColor(android.graphics.Color.TRANSPARENT) } catch (_: Throwable) { }
+    }
+
+    private fun makeTransparentTree(v: View?) {
+        if (v == null) return
+        makeTransparent(v)
+        if (v is ViewGroup) {
+            for (i in 0 until v.childCount) makeTransparentTree(v.getChildAt(i))
+        }
+    }
+
+    private fun makeTransparentAncestors(v: View?, root: ViewGroup?) {
+        var cur = v?.parent as? View
+        while (cur != null && cur !== root) {
+            makeTransparent(cur)
+            cur = cur.parent as? View
+        }
     }
 
     private fun restoreAlbumTransparent() {

@@ -49,8 +49,8 @@ class AlbumWallpaperBgView(context: Context) : View(context) {
                 Blob(
                     x = (Math.random() * w).toFloat(),
                     y = (Math.random() * h).toFloat(),
-                    vx = ((Math.random() - 0.5) * 0.5).toFloat(),
-                    vy = ((Math.random() - 0.5) * 0.5).toFloat(),
+                    vx = ((Math.random() - 0.5) * 0.2).toFloat(),
+                    vy = ((Math.random() - 0.5) * 0.2).toFloat(),
                     r = base * (0.30f + (Math.random().toFloat() * 0.25f)),
                     color = c
                 )
@@ -71,10 +71,10 @@ class AlbumWallpaperBgView(context: Context) : View(context) {
                 for (b in blobs) {
                     b.x += b.vx
                     b.y += b.vy
-                    b.vx += ((Math.random() - 0.5) * 0.015).toFloat()
-                    b.vy += ((Math.random() - 0.5) * 0.015).toFloat()
-                    b.vx = b.vx.coerceIn(-0.9f, 0.9f)
-                    b.vy = b.vy.coerceIn(-0.9f, 0.9f)
+                    b.vx += ((Math.random() - 0.5) * 0.005).toFloat()
+                    b.vy += ((Math.random() - 0.5) * 0.005).toFloat()
+                    b.vx = b.vx.coerceIn(-0.4f, 0.4f)
+                    b.vy = b.vy.coerceIn(-0.4f, 0.4f)
                     if (b.x < -b.r) { b.x = -b.r; b.vx = abs(b.vx) }
                     if (b.x > w + b.r) { b.x = w + b.r; b.vx = -abs(b.vx) }
                     if (b.y < -b.r) { b.y = -b.r; b.vy = abs(b.vy) }
