@@ -156,6 +156,8 @@ class MainActivity : Activity() {
         body.addView(buildPillCard())
         body.addView(sectionLabel(this, pal, s("sec_style")))
         body.addView(buildStyleCard())
+        body.addView(sectionLabel(this, pal, s("sec_media")))
+        body.addView(buildMediaCard())
         body.addView(sectionLabel(this, pal, s("sec_more")))
         body.addView(buildMoreCard())
         body.addView(buildFooter())
@@ -607,6 +609,35 @@ class MainActivity : Activity() {
         row.addView(IconView(this, IconView.CHEVRON, pal.sub), lpv(dp(20), dp(20)))
         row.setOnClickListener { onClick() }
         return row
+    }
+
+    private fun buildMediaCard(): View {
+        val card = cardView(this, pal)
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPaddingRelative(dp(16), dp(16), dp(16), dp(16))
+        row.background = rippleOf(pal, null)
+        row.isClickable = true
+        row.addView(badgeView(this, IconView.PILL, 44), lpv(dp(44), dp(44)).m(0, 0, dp(14), 0))
+        val texts = LinearLayout(this)
+        texts.orientation = LinearLayout.VERTICAL
+        texts.addView(tv(this, s("albumwallpaper_title"), 16f, pal.text, true))
+        texts.addView(tv(this, s("albumwallpaper_desc"), 13f, pal.sub).apply {
+            layoutParams = lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).m(0, dp(3), 0, 0)
+        })
+        row.addView(texts, lpv(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).m(0, 0, dp(12), 0))
+        val toggle = ToggleView(this, pal)
+        toggle.contentDescription = s("albumwallpaper_title")
+        toggle.setChecked(AppPrefs.albumWallpaperBg(this), user = false, animate = false)
+        toggle.onChange = { on ->
+            AppPrefs.setAlbumWallpaperBg(this, on)
+            scheduleApply(true)
+        }
+        row.addView(toggle, lpv(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        row.setOnClickListener { toggle.toggle() }
+        card.addView(row, lpv(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        return card
     }
 
     private fun buildMoreCard(): View {

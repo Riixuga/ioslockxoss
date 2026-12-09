@@ -61,6 +61,9 @@ object AppPrefs {
     fun pillBounceOn(c: Context): Boolean = sp(c).getBoolean("pill_bounce_on", true)
     fun setPillBounceOn(c: Context, v: Boolean) { sp(c).edit().putBoolean("pill_bounce_on", v).apply() }
 
+    fun albumWallpaperBg(c: Context): Boolean = sp(c).getBoolean("album_wallpaper_bg", true)
+    fun setAlbumWallpaperBg(c: Context, v: Boolean) { sp(c).edit().putBoolean("album_wallpaper_bg", v).apply() }
+
     // bagian-bagian efek pantulan notifikasi yang bisa dimatikan satu per satu
     fun bounceRubber(c: Context): Boolean = sp(c).getBoolean("bounce_rubber", true)
     fun setBounceRubber(c: Context, v: Boolean) { sp(c).edit().putBoolean("bounce_rubber", v).apply() }
@@ -226,6 +229,17 @@ object Strings {
             "هذه الميزة تحتاج إلى صلاحية الروت"
         ),
         "back" to arrayOf("Back", "Kembali", "رجوع"),
+        "sec_media" to arrayOf("Media player", "Media player", "مشغل الوسائط"),
+        "albumwallpaper_title" to arrayOf(
+            "Album art wallpaper",
+            "Wallpaper album art",
+            "خلفية غلاف الألبوم"
+        ),
+        "albumwallpaper_desc" to arrayOf(
+            "Use the playing album cover as a blurred ambient background on the lock screen.",
+            "Gunakan cover album yang diputar sebagai latar belakang blur di layar kunci.",
+            "استخدم غلاف الألبوم المُشغَّل كخلفية ضبابية في شاشة القفل."
+        ),
 
         // laporan bug
         "bug_header" to arrayOf("Bug report", "Laporkan bug", "الإبلاغ عن خطأ"),

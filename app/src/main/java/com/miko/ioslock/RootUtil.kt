@@ -165,6 +165,7 @@ object RootUtil {
         val overbounce = if (AppPrefs.bounceRubber(app)) "1" else "0"
         val springdamp = if (AppPrefs.bounceSpring(app)) "0.68" else "1"
         val jelly = if (AppPrefs.bounceJelly(app)) "1" else "0"
+        val albumWallpaperBg = if (AppPrefs.albumWallpaperBg(app)) "1" else "0"
         run(
             "setprop debug.ioslock.powerbtn $power; " +
                 "setprop debug.ioslock.countfrac $pill; " +
@@ -176,7 +177,8 @@ object RootUtil {
                 "setprop debug.ioslock.pillbounce $bounce; " +
                 "setprop debug.ioslock.overbounce $overbounce; " +
                 "setprop debug.ioslock.springdamp $springdamp; " +
-                "setprop debug.ioslock.jelly $jelly",
+                "setprop debug.ioslock.jelly $jelly; " +
+                "setprop debug.ioslock.albumwallpaperbg $albumWallpaperBg",
             cb
         )
     }

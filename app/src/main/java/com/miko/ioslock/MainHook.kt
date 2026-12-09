@@ -229,6 +229,15 @@ class MainHook : IXposedHookLoadPackage {
     private var mediaArtFailAt = 0L
     private var dimBroken = false
 
+    // Album Art Wallpaper mode
+    @Volatile private var albumWallpaperMode = false
+    private var albumWallpaperAnim: ValueAnimator? = null
+    private var albumWallpaperContainer: WeakReference<ViewGroup>? = null
+    private var albumBgView: ImageView? = null
+    private var albumCoverView: ImageView? = null
+    private var albumOriginalCover: WeakReference<ImageView>? = null
+    private var albumOriginalAlpha = 1f
+
     // mode media saja (keadaan 2B)
     private var soloMedia = false
     private var soloBlock = false
@@ -361,6 +370,10 @@ class MainHook : IXposedHookLoadPackage {
             scrollY = 0f
             bouncerHook = false
             lastGearWritten = null
+            albumWallpaperMode = false
+            albumWallpaperAnim?.cancel()
+            hideAlbumWallpaper()
+            restoreAlbumCover()
             applyState()
         })
 
@@ -437,7 +450,15 @@ class MainHook : IXposedHookLoadPackage {
                 lastGearWritten = null
             }
             barState = s
-            if (s != 1) clearMask(stackRef?.get())
+            if (s != 1) {
+                clearMask(stackRef?.get())
+                if (albumWallpaperMode) {
+                    albumWallpaperMode = false
+                    albumWallpaperAnim?.cancel()
+                    hideAlbumWallpaper()
+                    restoreAlbumCover()
+                }
+            }
             logT("barState", "state=$s", discrete = true)
             applyState()
         })
@@ -514,6 +535,10 @@ class MainHook : IXposedHookLoadPackage {
                                 scrollY = 0f
                                 bouncerHook = false
                                 lastGearWritten = null
+                                albumWallpaperMode = false
+                                albumWallpaperAnim?.cancel()
+                                hideAlbumWallpaper()
+                                restoreAlbumCover()
                                 hideDim()
                                 hideLabels(fadePill = true)
                             }
@@ -582,6 +607,10 @@ class MainHook : IXposedHookLoadPackage {
             soloMedia = false
             soloCardRef = null
             soloOpenT = 0f
+            albumWallpaperMode = false
+            albumWallpaperAnim?.cancel()
+            hideAlbumWallpaper()
+            restoreAlbumCover()
             hideDim()
             hideLabels(fadePill = true)
         } else {
@@ -997,6 +1026,10 @@ class MainHook : IXposedHookLoadPackage {
     private fun handleTouch(p: XC_MethodHook.MethodHookParam) {
         val ev = p.args[0] as? MotionEvent ?: return
         val root = p.thisObject as? View ?: return
+        // mode wallpaper album art: tap di mana saja menutup mode
+        if (albumWallpaperMode && ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            toggleAlbumWallpaper(false)
+        }
         if (!Config.gesture) { if (applied) { progress = 0f; scrollY = 0f; applyState() }; return }
         val dm = root.resources.displayMetrics
         val d = dm.density
@@ -1729,6 +1762,12 @@ class MainHook : IXposedHookLoadPackage {
             val onKeyguard = locked && onKeyguardState()
             if (!Config.gesture || !onKeyguard) {
                 clearMask(sv)
+                if (albumWallpaperMode) {
+                    albumWallpaperMode = false
+                    albumWallpaperAnim?.cancel()
+                    hideAlbumWallpaper()
+                    restoreAlbumCover()
+                }
                 if (applied) { reset(sv, ctx); applied = false }
                 if (!locked) { progress = 0f; scrollY = 0f }
                 return
@@ -1749,6 +1788,25 @@ class MainHook : IXposedHookLoadPackage {
                     val qs = (max(soloOpenT - 1f, p - 1f) * 0.5f).coerceIn(0f, 0.06f)
                     applyStack(sv, min(soloOpenT, aOf(p)), qs)
                 } else applyStack(sv, aOf(p), qOf(p), bOf(p))
+                val mr = mediaRowRef?.get()
+                val coverIv = mr?.let { bestArtView(it) }
+                coverIv?.setOnClickListener {
+                    if (Config.albumWallpaperBg && onKeyguard) toggleAlbumWallpaper(!albumWallpaperMode)
+                }
+                if (albumWallpaperMode) {
+                    if (!Config.albumWallpaperBg) toggleAlbumWallpaper(false)
+                    else {
+                        val root = sv.rootView as? ViewGroup
+                        if (root != null) {
+                            ensureAlbumWallpaper(root)
+                            albumBgView?.setImageBitmap(mediaArtBmp)
+                            albumCoverView?.setImageBitmap(mediaArtBmp)
+                            hideOriginalCover()
+                        }
+                    }
+                } else {
+                    restoreAlbumCover()
+                }
             }
         } catch (t: Throwable) { once("applyFail") { log("applyState gagal: $t") } }
     }
@@ -2672,6 +2730,150 @@ class MainHook : IXposedHookLoadPackage {
         return row
     }
 
+    // ---- Album Art Wallpaper mode ----
+
+    private fun toggleAlbumWallpaper(on: Boolean) {
+        if (on && !Config.albumWallpaperBg) return
+        if (on == albumWallpaperMode) return
+        albumWallpaperMode = on
+        if (on) enterAlbumWallpaper() else exitAlbumWallpaper()
+        if (!on) restoreAlbumCover()
+        applyState()
+    }
+
+    private fun ensureAlbumWallpaper(root: ViewGroup): ViewGroup {
+        val bgExisting = albumBgView
+        val coverExisting = albumCoverView
+        if (bgExisting != null && bgExisting.parent === root && coverExisting != null && coverExisting.parent === root) {
+            return root
+        }
+        val d = root.resources.displayMetrics.density
+        val bg = ImageView(root.context).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            alpha = 0f
+            isClickable = false
+        }
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                bg.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(56f, 56f, android.graphics.Shader.TileMode.CLAMP))
+            }
+        } catch (_: Throwable) { }
+        val coverSize = (min(root.width, root.height) * 0.52f).toInt().coerceAtLeast(120)
+        val cover = ImageView(root.context).apply {
+            layoutParams = FrameLayout.LayoutParams(coverSize, coverSize, android.view.Gravity.CENTER)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            alpha = 0f
+            isClickable = true
+        }
+        try {
+            val rad = 28f * d
+            cover.outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, rad)
+                }
+            }
+            cover.clipToOutline = true
+        } catch (_: Throwable) { }
+        cover.setOnClickListener { toggleAlbumWallpaper(false) }
+        try { root.addView(bg, 0) } catch (_: Throwable) { try { root.addView(bg) } catch (_: Throwable) { } }
+        try { root.addView(cover) } catch (_: Throwable) { }
+        albumBgView = bg
+        albumCoverView = cover
+        return root
+    }
+
+    private fun enterAlbumWallpaper() {
+        val sv = stackRef?.get() ?: return
+        val root = sv.rootView as? ViewGroup ?: return
+        ensureAlbumWallpaper(root)
+        val bmp = mediaArtBmp
+        albumBgView?.setImageBitmap(bmp)
+        albumCoverView?.setImageBitmap(bmp)
+        hideOriginalCover()
+        albumBgView?.alpha = 0f
+        albumCoverView?.alpha = 0f
+        albumCoverView?.scaleX = 0.6f
+        albumCoverView?.scaleY = 0.6f
+        albumWallpaperAnim?.cancel()
+        val an = ValueAnimator.ofFloat(0f, 1f)
+        an.duration = (360f * Config.animScale).toLong().coerceIn(300L, 450L)
+        an.interpolator = DecelerateInterpolator()
+        an.addUpdateListener {
+            val t = it.animatedValue as Float
+            albumBgView?.alpha = t * 0.92f
+            albumCoverView?.alpha = t
+            albumCoverView?.scaleX = 0.6f + 0.4f * t
+            albumCoverView?.scaleY = 0.6f + 0.4f * t
+        }
+        an.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                albumBgView?.alpha = 0.92f
+                albumCoverView?.alpha = 1f
+                albumCoverView?.scaleX = 1f
+                albumCoverView?.scaleY = 1f
+            }
+        })
+        albumWallpaperAnim = an
+        an.start()
+    }
+
+    private fun exitAlbumWallpaper() {
+        val bg = albumBgView
+        val cover = albumCoverView
+        if (bg == null && cover == null) return
+        albumWallpaperAnim?.cancel()
+        val start = cover?.alpha ?: 1f
+        val an = ValueAnimator.ofFloat(start, 0f)
+        an.duration = (300f * Config.animScale).toLong().coerceIn(250L, 400L)
+        an.addUpdateListener {
+            val t = it.animatedValue as Float
+            bg?.alpha = t * 0.92f
+            cover?.alpha = t
+            cover?.scaleX = 0.6f + 0.4f * t
+            cover?.scaleY = 0.6f + 0.4f * t
+        }
+        an.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                hideAlbumWallpaper()
+            }
+        })
+        albumWallpaperAnim = an
+        an.start()
+    }
+
+    private fun hideAlbumWallpaper() {
+        val bg = albumBgView
+        val cover = albumCoverView
+        try { (bg?.parent as? ViewGroup)?.removeView(bg) } catch (_: Throwable) { }
+        try { (cover?.parent as? ViewGroup)?.removeView(cover) } catch (_: Throwable) { }
+        albumBgView = null
+        albumCoverView = null
+    }
+
+    private fun hideOriginalCover() {
+        val row = mediaRowRef?.get() ?: return
+        val iv = bestArtView(row)
+        if (iv != null) {
+            if (albumOriginalCover?.get() !== iv) {
+                albumOriginalCover = WeakReference(iv)
+                albumOriginalAlpha = iv.alpha
+            }
+            iv.alpha = 0f
+            if (iv.visibility != View.INVISIBLE) iv.visibility = View.INVISIBLE
+        }
+    }
+
+    private fun restoreAlbumCover() {
+        val iv = albumOriginalCover?.get()
+        if (iv != null) {
+            iv.alpha = albumOriginalAlpha
+            if (iv.visibility != View.VISIBLE) iv.visibility = View.VISIBLE
+        }
+        albumOriginalCover = null
+    }
+
     private fun beginSoloMedia(byTap: Boolean): Boolean {
         val row = mediaRowRef?.get() as? View
         if (row == null || !isMediaCard(row) || !alive(row)) {
@@ -3549,6 +3751,10 @@ class MainHook : IXposedHookLoadPackage {
         stackOpen = false
         hideDim()
         hideLabels()
+        albumWallpaperMode = false
+        albumWallpaperAnim?.cancel()
+        hideAlbumWallpaper()
+        restoreAlbumCover()
         restoreClip()
         hiddenMediaRef?.get()?.let { if (it.visibility == View.INVISIBLE) it.visibility = View.VISIBLE }
         hiddenMediaRef = null

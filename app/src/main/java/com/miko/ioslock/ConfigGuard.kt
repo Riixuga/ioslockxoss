@@ -182,6 +182,8 @@ object Config {
     val pillZoneTopFrac: Float get() = prop("debug.ioslock.pillzonetop").toFloatOrNull() ?: 0.15f
     // media player dipisah dari notification center (matikan: setprop debug.ioslock.splitmedia 0)
     val splitMedia: Boolean get() = prop("debug.ioslock.splitmedia") != "0"
+    // album art wallpaper (latar belakang warna dominan dari cover album) (matikan: setprop debug.ioslock.albumwallpaperbg 0)
+    val albumWallpaperBg: Boolean get() = prop("debug.ioslock.albumwallpaperbg") != "0"
     // offset tambahan kartu media di mode media saja (dp)
     val soloDownDp: Float get() = prop("debug.ioslock.solodown").toFloatOrNull() ?: 0f
     // faktor fling daftar keadaan 3 (0 = tanpa fling)
