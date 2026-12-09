@@ -233,6 +233,7 @@ class MainHook : IXposedHookLoadPackage {
     @Volatile private var albumWallpaperMode = false
     private var albumWallpaperAnim: ValueAnimator? = null
     private var albumWallpaperContainer: WeakReference<ViewGroup>? = null
+    private var panelRef: WeakReference<Any>? = null
     private var albumBgView: View? = null
     private var albumCoverView: ImageView? = null
     private var albumOriginalCover: WeakReference<ImageView>? = null
@@ -393,7 +394,10 @@ class MainHook : IXposedHookLoadPackage {
         hook(cl, bouncer, "hide", after = { bouncerHook = false; logT("bouncerHook", "hide", discrete = true); applyState() })
         hook(cl, bouncer, "onFullyHidden", after = { bouncerHook = false; applyState() })
 
-        hook(cl, panel, "positionClockAndNotifications", after = { applyState() })
+        hook(cl, panel, "positionClockAndNotifications", after = { p ->
+            try { panelRef = WeakReference(p.thisObject) } catch (_: Throwable) { }
+            applyState()
+        })
 
         // Pengaman crash System UI (lihat object Guard)
         hook(cl, "android.app.Application", "onCreate", after = { p ->
@@ -1813,6 +1817,7 @@ class MainHook : IXposedHookLoadPackage {
                             val key = mediaArtBmp?.let { System.identityHashCode(it).toString() + "|" + it.generationId } ?: ""
                             if (key != albumBgColorKey) {
                                 albumBgColorKey = key
+                                (albumBgView as? AlbumWallpaperBgView)?.setBitmap(mediaArtBmp)
                                 (albumBgView as? AlbumWallpaperBgView)?.setColors(extractDominantColors(mediaArtBmp))
                             }
                             hideOriginalCover()
@@ -2645,28 +2650,143 @@ class MainHook : IXposedHookLoadPackage {
     private fun refreshArt(row: View, now: Long) {
         val sbn = sbnOf(row)
         val li = try { sbn?.notification?.getLargeIcon() } catch (_: Throwable) { null }
-        var iv: ImageView? = null
-        val key: String
-        if (li != null) {
-            key = "L" + System.identityHashCode(li) + "|" + mediaTitle
-        } else {
-            iv = bestArtView(row)
-            val dr = iv?.drawable
-            val gen = try { (dr as? BitmapDrawable)?.bitmap?.generationId ?: 0 } catch (_: Throwable) { 0 }
-            key = "V" + System.identityHashCode(dr) + "|" + gen + "|" + mediaTitle
-        }
+        val iv = bestArtView(row)
+        val panel = panelRef?.get()
+        val keyBase = System.identityHashCode(iv?.drawable) + "|" + System.identityHashCode(iv?.background)
+        val key = keyBase + "|" + mediaTitle + "|" + System.identityHashCode(li)
         if (key == mediaArtKey) return
         if (now - mediaArtFailAt < 1500L) return
-        val dr: Drawable? = if (li != null) {
-            try { li.loadDrawable(row.context) } catch (_: Throwable) { null }
-        } else iv?.drawable
-        val bmp = snapshotArt(dr)
+        // try sources in order: album view background, album view drawable, panel prev artwork, media data artwork icon
+        val candidates = ArrayList<Drawable?>()
+        iv?.background?.let { candidates.add(it) }
+        iv?.drawable?.let { candidates.add(it) }
+        // panel previous artwork (mPrevArtwork)
+        if (panel != null) {
+            for (fname in listOf("mPrevArtwork", "prevArtwork")) {
+                try {
+                    val f = panel.javaClass.getDeclaredField(fname)
+                    f.isAccessible = true
+                    (f.get(panel) as? Drawable)?.let { candidates.add(it) }
+                } catch (_: Throwable) { }
+            }
+            // media data artwork (mMediaData.artwork)
+            try {
+                val mdField = panel.javaClass.getDeclaredField("mMediaData")
+                mdField.isAccessible = true
+                val md = mdField.get(panel)
+                if (md != null) {
+                    for (fname in listOf("artwork", "mArtwork", "albumArt")) {
+                        try {
+                            val f = md.javaClass.getDeclaredField(fname)
+                            f.isAccessible = true
+                            val v = f.get(md)
+                            if (v is Drawable) candidates.add(v)
+                            else if (v is Bitmap) candidates.add(BitmapDrawable(row.resources, v))
+                        } catch (_: Throwable) { }
+                    }
+                    // try getter
+                    try {
+                        val m = md.javaClass.getMethod("getArtwork")
+                        val v = m.invoke(md)
+                        if (v is Drawable) candidates.add(v)
+                        else if (v is Bitmap) candidates.add(BitmapDrawable(row.resources, v))
+                    } catch (_: Throwable) { }
+                }
+            } catch (_: Throwable) { }
+        }
+        // large icon from notification
+        if (li != null) try { li.loadDrawable(row.context) } catch (_: Throwable) { null }?.let { candidates.add(it) }
+
+        var bmp: Bitmap? = null
+        for (dr in candidates) {
+            bmp = extractBitmapFromDrawable(dr)
+            if (bmp != null) break
+        }
         if (bmp != null) {
             mediaArtBmp = bmp
             mediaArtKey = key
         } else {
             mediaArtFailAt = now
         }
+    }
+
+    private fun unwrapDrawable(d: Drawable?, depth: Int = 0): Drawable? {
+        if (d == null || depth > 6) return d
+        return when (d) {
+            is BitmapDrawable -> d
+            is android.graphics.drawable.LayerDrawable -> {
+                var best: Drawable? = null
+                var bestArea = -1
+                for (i in 0 until d.numberOfLayers) {
+                    val ld = d.getDrawable(i) ?: continue
+                    val area = ld.intrinsicWidth * ld.intrinsicHeight
+                    if (area > bestArea) { bestArea = area; best = ld }
+                }
+                unwrapDrawable(best ?: (if (d.numberOfLayers > 0) d.getDrawable(0) else null), depth + 1)
+            }
+            is android.graphics.drawable.DrawableContainer -> {
+                val cur = try { d.current } catch (_: Throwable) { null }
+                if (cur != null && cur !== d) (unwrapDrawable(cur, depth + 1) ?: cur)
+                else {
+                    try {
+                        val cs = d.constantState
+                        val nd = cs?.newDrawable()
+                        if (nd != null && nd !== d) unwrapDrawable(nd, depth + 1) else d
+                    } catch (_: Throwable) { d }
+                }
+            }
+            is android.graphics.drawable.InsetDrawable -> unwrapDrawable(try { d.drawable } catch (_: Throwable) { null }, depth + 1) ?: d
+            is android.graphics.drawable.ClipDrawable -> unwrapDrawable(try { d.drawable } catch (_: Throwable) { null }, depth + 1) ?: d
+            is android.graphics.drawable.ScaleDrawable -> unwrapDrawable(try { d.drawable } catch (_: Throwable) { null }, depth + 1) ?: d
+            is android.graphics.drawable.RotateDrawable -> unwrapDrawable(try { d.drawable } catch (_: Throwable) { null }, depth + 1) ?: d
+            is android.graphics.drawable.TransitionDrawable -> {
+                val cur = try { d.current } catch (_: Throwable) { null }
+                if (cur != null && cur !== d) (unwrapDrawable(cur, depth + 1) ?: cur)
+                else try { unwrapDrawable(d.getDrawable(0), depth + 1) } catch (_: Throwable) { d }
+            }
+            else -> {
+                // try reflection for wrappers
+                for (fname in listOf("mDrawable", "mInner", "drawable")) {
+                    try {
+                        val f = d.javaClass.getDeclaredField(fname)
+                        f.isAccessible = true
+                        val inner = f.get(d) as? Drawable
+                        if (inner != null && inner !== d) return unwrapDrawable(inner, depth + 1)
+                    } catch (_: Throwable) { }
+                }
+                try {
+                    val m = d.javaClass.getMethod("getDrawable")
+                    val inner = m.invoke(d) as? Drawable
+                    if (inner != null && inner !== d) return unwrapDrawable(inner, depth + 1)
+                } catch (_: Throwable) { }
+                d
+            }
+        }
+    }
+
+    private fun extractBitmapFromDrawable(d: Drawable?): Bitmap? {
+        if (d == null) return null
+        val u = unwrapDrawable(d)
+        if (u is BitmapDrawable) {
+            val b = u.bitmap
+            if (b != null && !b.isRecycled) {
+                return if (b.config == Bitmap.Config.HARDWARE) b.copy(Bitmap.Config.ARGB_8888, false) else b
+            }
+        }
+        // rasterize
+        return try {
+            val iw = if (d.intrinsicWidth > 0) d.intrinsicWidth else 256
+            val ih = if (d.intrinsicHeight > 0) d.intrinsicHeight else 256
+            val cap = 1024
+            val sc = min(cap.toFloat() / iw.toFloat(), cap.toFloat() / ih.toFloat()).coerceAtLeast(1f)
+            val bw = (iw * sc).toInt().coerceAtLeast(1)
+            val bh = (ih * sc).toInt().coerceAtLeast(1)
+            val out = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+            val c = Canvas(out)
+            d.setBounds(0, 0, bw, bh)
+            d.draw(c)
+            out
+        } catch (_: Throwable) { null }
     }
 
     private fun snapshotArt(d: Drawable?): Bitmap? {
@@ -2815,15 +2935,16 @@ class MainHook : IXposedHookLoadPackage {
             alpha = 0f
             isClickable = false
         }
-        val coverSize = (min(root.width, root.height) * 0.52f).toInt().coerceAtLeast(120)
+        val dm = root.resources.displayMetrics
+        val side = (min(dm.widthPixels * 0.72f, dm.heightPixels * 0.32f)).toInt().coerceAtLeast(1)
         val cover = ImageView(root.context).apply {
-            layoutParams = FrameLayout.LayoutParams(coverSize, coverSize, android.view.Gravity.CENTER)
+            layoutParams = FrameLayout.LayoutParams(side, side, android.view.Gravity.CENTER)
             scaleType = ImageView.ScaleType.CENTER_CROP
             alpha = 0f
             isClickable = true
         }
         try {
-            val rad = 28f * d
+            val rad = side * 0.055f
             cover.outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
                     outline.setRoundRect(0, 0, view.width, view.height, rad)
@@ -2845,9 +2966,12 @@ class MainHook : IXposedHookLoadPackage {
         ensureAlbumWallpaper(root)
         val bmp = mediaArtBmp
         albumCoverView?.setImageBitmap(bmp)
-        (albumBgView as? AlbumWallpaperBgView)?.setColors(extractDominantColors(bmp))
         val key = bmp?.let { System.identityHashCode(it).toString() + "|" + it.generationId } ?: ""
-        albumBgColorKey = key
+        if (key != albumBgColorKey) {
+            albumBgColorKey = key
+            (albumBgView as? AlbumWallpaperBgView)?.setBitmap(bmp)
+            (albumBgView as? AlbumWallpaperBgView)?.setColors(extractDominantColors(bmp))
+        }
         hideOriginalCover()
         albumBgView?.alpha = 0f
         albumCoverView?.alpha = 0f
