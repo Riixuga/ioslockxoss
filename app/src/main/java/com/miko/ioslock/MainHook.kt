@@ -233,10 +233,12 @@ class MainHook : IXposedHookLoadPackage {
     @Volatile private var albumWallpaperMode = false
     private var albumWallpaperAnim: ValueAnimator? = null
     private var albumWallpaperContainer: WeakReference<ViewGroup>? = null
-    private var albumBgView: ImageView? = null
+    private var albumBgView: View? = null
     private var albumCoverView: ImageView? = null
     private var albumOriginalCover: WeakReference<ImageView>? = null
     private var albumOriginalAlpha = 1f
+    private var albumBgColorKey: String = ""
+    private val albumTransparentViews = WeakHashMap<View, Drawable?>()
 
     // mode media saja (keadaan 2B)
     private var soloMedia = false
@@ -374,6 +376,7 @@ class MainHook : IXposedHookLoadPackage {
             albumWallpaperAnim?.cancel()
             hideAlbumWallpaper()
             restoreAlbumCover()
+            restoreAlbumTransparent()
             applyState()
         })
 
@@ -457,6 +460,7 @@ class MainHook : IXposedHookLoadPackage {
                     albumWallpaperAnim?.cancel()
                     hideAlbumWallpaper()
                     restoreAlbumCover()
+                    restoreAlbumTransparent()
                 }
             }
             logT("barState", "state=$s", discrete = true)
@@ -539,6 +543,7 @@ class MainHook : IXposedHookLoadPackage {
                                 albumWallpaperAnim?.cancel()
                                 hideAlbumWallpaper()
                                 restoreAlbumCover()
+                                restoreAlbumTransparent()
                                 hideDim()
                                 hideLabels(fadePill = true)
                             }
@@ -611,6 +616,7 @@ class MainHook : IXposedHookLoadPackage {
             albumWallpaperAnim?.cancel()
             hideAlbumWallpaper()
             restoreAlbumCover()
+            restoreAlbumTransparent()
             hideDim()
             hideLabels(fadePill = true)
         } else {
@@ -1767,6 +1773,7 @@ class MainHook : IXposedHookLoadPackage {
                     albumWallpaperAnim?.cancel()
                     hideAlbumWallpaper()
                     restoreAlbumCover()
+                    restoreAlbumTransparent()
                 }
                 if (applied) { reset(sv, ctx); applied = false }
                 if (!locked) { progress = 0f; scrollY = 0f }
@@ -1799,9 +1806,21 @@ class MainHook : IXposedHookLoadPackage {
                         val root = sv.rootView as? ViewGroup
                         if (root != null) {
                             ensureAlbumWallpaper(root)
-                            albumBgView?.setImageBitmap(mediaArtBmp)
                             albumCoverView?.setImageBitmap(mediaArtBmp)
+                            val key = mediaArtBmp?.let { System.identityHashCode(it).toString() + "|" + it.generationId } ?: ""
+                            if (key != albumBgColorKey) {
+                                albumBgColorKey = key
+                                (albumBgView as? AlbumWallpaperBgView)?.setColors(extractDominantColors(mediaArtBmp))
+                            }
                             hideOriginalCover()
+                            val mr = mediaRowRef?.get()
+                            makeTransparent(mr)
+                            val mrParent = mr?.parent as? View
+                            if (mrParent != null && mrParent !== root) makeTransparent(mrParent)
+                            val cv = findClockView(root)
+                            makeTransparent(cv)
+                            val cvParent = cv?.parent as? View
+                            if (cvParent != null && cvParent !== root) makeTransparent(cvParent)
                         }
                     }
                 } else {
@@ -2732,12 +2751,51 @@ class MainHook : IXposedHookLoadPackage {
 
     // ---- Album Art Wallpaper mode ----
 
+    private fun extractDominantColors(bmp: Bitmap?, count: Int = 5): List<Int> {
+        if (bmp == null) return listOf(Color.DKGRAY, Color.GRAY)
+        val small = try { Bitmap.createScaledBitmap(bmp, 64, 64, true) } catch (_: Throwable) { return listOf(Color.GRAY) }
+        val buckets = HashMap<Int, Int>()
+        for (y in 0 until small.height step 2) {
+            for (x in 0 until small.width step 2) {
+                val c = small.getPixel(x, y)
+                val r = (Color.red(c) shr 4) shl 4
+                val g = (Color.green(c) shr 4) shl 4
+                val b = (Color.blue(c) shr 4) shl 4
+                val key = (r shl 16) or (g shl 8) or b
+                buckets[key] = (buckets[key] ?: 0) + 1
+            }
+        }
+        val sorted = buckets.entries.sortedByDescending { it.value }
+        val result = mutableListOf<Int>()
+        for (e in sorted) {
+            val c = Color.rgb((e.key shr 16) and 0xFF, (e.key shr 8) and 0xFF, e.key and 0xFF)
+            if (result.none { colorDistance(it, c) < 50f }) {
+                result.add(c)
+                if (result.size >= count) break
+            }
+        }
+        if (result.isEmpty()) result.add(Color.GRAY)
+        while (result.size < 3) result.add(result.last())
+        return result
+    }
+
+    private fun colorDistance(a: Int, b: Int): Float {
+        val dr = Color.red(a) - Color.red(b)
+        val dg = Color.green(a) - Color.green(b)
+        val db = Color.blue(a) - Color.blue(b)
+        return kotlin.math.sqrt((dr * dr + dg * dg + db * db).toDouble()).toFloat()
+    }
+
     private fun toggleAlbumWallpaper(on: Boolean) {
         if (on && !Config.albumWallpaperBg) return
         if (on == albumWallpaperMode) return
         albumWallpaperMode = on
         if (on) enterAlbumWallpaper() else exitAlbumWallpaper()
-        if (!on) restoreAlbumCover()
+        if (!on) {
+            restoreAlbumCover()
+            restoreAlbumTransparent()
+            albumBgColorKey = ""
+        }
         applyState()
     }
 
@@ -2748,18 +2806,12 @@ class MainHook : IXposedHookLoadPackage {
             return root
         }
         val d = root.resources.displayMetrics.density
-        val bg = ImageView(root.context).apply {
+        val bg = AlbumWallpaperBgView(root.context).apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            scaleType = ImageView.ScaleType.CENTER_CROP
             alpha = 0f
             isClickable = false
         }
-        try {
-            if (android.os.Build.VERSION.SDK_INT >= 31) {
-                bg.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(56f, 56f, android.graphics.Shader.TileMode.CLAMP))
-            }
-        } catch (_: Throwable) { }
         val coverSize = (min(root.width, root.height) * 0.52f).toInt().coerceAtLeast(120)
         val cover = ImageView(root.context).apply {
             layoutParams = FrameLayout.LayoutParams(coverSize, coverSize, android.view.Gravity.CENTER)
@@ -2789,8 +2841,10 @@ class MainHook : IXposedHookLoadPackage {
         val root = sv.rootView as? ViewGroup ?: return
         ensureAlbumWallpaper(root)
         val bmp = mediaArtBmp
-        albumBgView?.setImageBitmap(bmp)
         albumCoverView?.setImageBitmap(bmp)
+        (albumBgView as? AlbumWallpaperBgView)?.setColors(extractDominantColors(bmp))
+        val key = bmp?.let { System.identityHashCode(it).toString() + "|" + it.generationId } ?: ""
+        albumBgColorKey = key
         hideOriginalCover()
         albumBgView?.alpha = 0f
         albumCoverView?.alpha = 0f
@@ -2861,7 +2915,7 @@ class MainHook : IXposedHookLoadPackage {
                 albumOriginalAlpha = iv.alpha
             }
             iv.alpha = 0f
-            if (iv.visibility != View.INVISIBLE) iv.visibility = View.INVISIBLE
+            if (iv.visibility != View.GONE) iv.visibility = View.GONE
         }
     }
 
@@ -2872,6 +2926,20 @@ class MainHook : IXposedHookLoadPackage {
             if (iv.visibility != View.VISIBLE) iv.visibility = View.VISIBLE
         }
         albumOriginalCover = null
+    }
+
+    private fun makeTransparent(v: View?) {
+        if (v == null) return
+        if (!albumTransparentViews.containsKey(v)) albumTransparentViews[v] = v.background
+        v.background = null
+        try { v.setBackgroundColor(android.graphics.Color.TRANSPARENT) } catch (_: Throwable) { }
+    }
+
+    private fun restoreAlbumTransparent() {
+        for ((v, d) in albumTransparentViews.entries.toList()) {
+            try { v.background = d } catch (_: Throwable) { }
+        }
+        albumTransparentViews.clear()
     }
 
     private fun beginSoloMedia(byTap: Boolean): Boolean {
