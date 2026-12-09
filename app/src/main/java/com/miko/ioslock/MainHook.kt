@@ -1810,7 +1810,9 @@ class MainHook : IXposedHookLoadPackage {
                 if (albumWallpaperMode) {
                     if (!Config.albumWallpaperBg) toggleAlbumWallpaper(false)
                     else {
-                        val root = sv.rootView as? ViewGroup
+                        val rootView = sv.rootView as? ViewGroup
+                        val clock = rootView?.let { findClockView(it) }
+                        val root = (clock?.parent as? ViewGroup) ?: rootView
                         if (root != null) {
                             ensureAlbumWallpaper(root)
                             albumCoverView?.setImageBitmap(mediaArtBmp)
@@ -2962,7 +2964,9 @@ class MainHook : IXposedHookLoadPackage {
 
     private fun enterAlbumWallpaper() {
         val sv = stackRef?.get() ?: return
-        val root = sv.rootView as? ViewGroup ?: return
+        val rootView = sv.rootView as? ViewGroup ?: return
+        val clock = findClockView(rootView)
+        val root = (clock?.parent as? ViewGroup) ?: rootView
         ensureAlbumWallpaper(root)
         val bmp = mediaArtBmp
         albumCoverView?.setImageBitmap(bmp)
