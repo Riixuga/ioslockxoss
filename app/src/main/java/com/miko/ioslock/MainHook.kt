@@ -2654,7 +2654,7 @@ class MainHook : IXposedHookLoadPackage {
         val li = try { sbn?.notification?.getLargeIcon() } catch (_: Throwable) { null }
         val iv = bestArtView(row)
         val panel = panelRef?.get()
-        val keyBase = System.identityHashCode(iv?.drawable) + "|" + System.identityHashCode(iv?.background)
+        val keyBase = System.identityHashCode(iv?.drawable).toString() + "|" + System.identityHashCode(iv?.background).toString()
         val key = keyBase + "|" + mediaTitle + "|" + System.identityHashCode(li)
         if (key == mediaArtKey) return
         if (now - mediaArtFailAt < 1500L) return

@@ -8,9 +8,7 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.RectF
-import android.graphics.RenderScript
 import android.graphics.Shader
-import android.graphics.ScriptIntrinsicBlur
 import android.view.View
 import kotlin.math.max
 import kotlin.math.min
@@ -47,27 +45,9 @@ class AlbumWallpaperBgView(context: Context) : View(context) {
             val w = (bmp.width * scale).toInt().coerceAtLeast(1)
             val h = (bmp.height * scale).toInt().coerceAtLeast(1)
             val scaled = Bitmap.createScaledBitmap(bmp, w, h, true)
-            // heavy blur via downsample + RenderScript
-            val ds = 8
-            val dw = (w / ds).coerceAtLeast(1)
-            val dh = (h / ds).coerceAtLeast(1)
-            val small = Bitmap.createScaledBitmap(scaled, dw, dh, true)
-            val rs = RenderScript.create(context)
-            val input = android.renderscript.Allocation.createFromBitmap(rs, small)
-            val output = android.renderscript.Allocation.createTyped(rs, input.type)
-            val blur = ScriptIntrinsicBlur.create(rs, android.renderscript.Element.U8_4(rs))
-            blur.setRadius(25f)
-            blur.setInput(input)
-            blur.forEach(output)
-            val out = Bitmap.createBitmap(dw, dh, Bitmap.Config.ARGB_8888)
-            output.copyTo(out)
-            blur.destroy()
-            input.destroy()
-            output.destroy()
-            rs.destroy()
+            val out = boxBlur(scaled, 240)
             blurred = out
-            if (scaled !== bmp) scaled.recycle()
-            if (small !== scaled) small.recycle()
+            if (scaled !== bmp && scaled !== out) scaled.recycle()
         } catch (_: Throwable) {
             try {
                 val targetW = max(bmp.width, 1080)
@@ -76,6 +56,68 @@ class AlbumWallpaperBgView(context: Context) : View(context) {
                     (bmp.height * scale).toInt().coerceAtLeast(1), true)
             } catch (_: Throwable) { }
         }
+    }
+
+    private fun boxBlur(src: Bitmap, radius: Int): Bitmap {
+        val w = src.width
+        val h = src.height
+        if (w <= 0 || h <= 0) return src
+        val r = radius.coerceIn(1, 254)
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        val tmp = IntArray(w * h)
+        // horizontal pass
+        for (y in 0 until h) {
+            var asum = 0; var rsum = 0; var gsum = 0; var bsum = 0
+            for (i in -r..r) {
+                val x = i.coerceIn(0, w - 1)
+                val p = pixels[y * w + x]
+                asum += (p ushr 24) and 0xff
+                rsum += (p ushr 16) and 0xff
+                gsum += (p ushr 8) and 0xff
+                bsum += p and 0xff
+            }
+            val div = 2 * r + 1
+            for (x in 0 until w) {
+                tmp[y * w + x] = ((asum / div) shl 24) or ((rsum / div) shl 16) or ((gsum / div) shl 8) or (bsum / div)
+                val leftX = (x - r).coerceIn(0, w - 1)
+                val rightX = (x + r + 1).coerceIn(0, w - 1)
+                val lp = pixels[y * w + leftX]
+                val rp = pixels[y * w + rightX]
+                asum += ((rp ushr 24) and 0xff) - ((lp ushr 24) and 0xff)
+                rsum += ((rp ushr 16) and 0xff) - ((lp ushr 16) and 0xff)
+                gsum += ((rp ushr 8) and 0xff) - ((lp ushr 8) and 0xff)
+                bsum += (rp and 0xff) - (lp and 0xff)
+            }
+        }
+        // vertical pass
+        val out = IntArray(w * h)
+        for (x in 0 until w) {
+            var asum = 0; var rsum = 0; var gsum = 0; var bsum = 0
+            for (i in -r..r) {
+                val y = i.coerceIn(0, h - 1)
+                val p = tmp[y * w + x]
+                asum += (p ushr 24) and 0xff
+                rsum += (p ushr 16) and 0xff
+                gsum += (p ushr 8) and 0xff
+                bsum += p and 0xff
+            }
+            val div = 2 * r + 1
+            for (y in 0 until h) {
+                out[y * w + x] = ((asum / div) shl 24) or ((rsum / div) shl 16) or ((gsum / div) shl 8) or (bsum / div)
+                val topY = (y - r).coerceIn(0, h - 1)
+                val botY = (y + r + 1).coerceIn(0, h - 1)
+                val tp = tmp[topY * w + x]
+                val bp = tmp[botY * w + x]
+                asum += ((bp ushr 24) and 0xff) - ((tp ushr 24) and 0xff)
+                rsum += ((bp ushr 16) and 0xff) - ((tp ushr 16) and 0xff)
+                gsum += ((bp ushr 8) and 0xff) - ((tp ushr 8) and 0xff)
+                bsum += (bp and 0xff) - (tp and 0xff)
+            }
+        }
+        val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        result.setPixels(out, 0, w, 0, 0, w, h)
+        return result
     }
 
     override fun onDraw(canvas: Canvas) {
