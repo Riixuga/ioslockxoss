@@ -2915,14 +2915,18 @@ class MainHook : IXposedHookLoadPackage {
                 albumOriginalAlpha = iv.alpha
             }
             iv.alpha = 0f
-            if (iv.visibility != View.GONE) iv.visibility = View.GONE
+            if (iv.visibility != View.VISIBLE) iv.visibility = View.VISIBLE
+            iv.isClickable = true
         }
     }
 
     private fun restoreAlbumCover() {
-        val iv = albumOriginalCover?.get()
-        if (iv != null) {
-            iv.alpha = albumOriginalAlpha
+        val row = mediaRowRef?.get()
+        val candidates = mutableListOf<ImageView>()
+        albumOriginalCover?.get()?.let { candidates.add(it) }
+        row?.let { bestArtView(it) }?.let { if (it !in candidates) candidates.add(it) }
+        for (iv in candidates) {
+            iv.alpha = if (albumOriginalAlpha <= 0f) 1f else albumOriginalAlpha
             if (iv.visibility != View.VISIBLE) iv.visibility = View.VISIBLE
         }
         albumOriginalCover = null
