@@ -2998,41 +2998,71 @@ class MainHook : IXposedHookLoadPackage {
     }
 
     private fun ensureAlbumWallpaper(root: ViewGroup): ViewGroup {
-        val bgExisting = albumBgView
-        val coverExisting = albumCoverView
-        if (bgExisting != null && bgExisting.parent === root && coverExisting != null && coverExisting.parent === root) {
-            return root
-        }
-        val d = root.resources.displayMetrics.density
-        val bg = AlbumWallpaperBgView(root.context).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            alpha = 0f
-            isClickable = false
-        }
-        val dm = root.resources.displayMetrics
+        // host yang sama dengan jam: wallpaper berada di bawah host, jam di atas host
+        val clock = findClockView(root)
+        var host = (clock?.parent as? ViewGroup) ?: root
+        if (!host.isAttachedToWindow || unsafeHost(host)) host = root
+        val sameHost = clock != null && clock.parent === host
+
+        val dm = host.resources.displayMetrics
         val side = (min(dm.widthPixels * 0.72f, dm.heightPixels * 0.32f)).toInt().coerceAtLeast(1)
-        val cover = ImageView(root.context).apply {
-            layoutParams = FrameLayout.LayoutParams(side, side, android.view.Gravity.CENTER)
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            alpha = 0f
-            isClickable = true
+
+        val bg = albumBgView ?: AlbumWallpaperBgView(host.context).also {
+            it.alpha = 0f
+            it.isClickable = false
+            albumBgView = it
         }
-        try {
-            val rad = side * 0.055f
-            cover.outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: Outline) {
-                    outline.setRoundRect(0, 0, view.width, view.height, rad)
-                }
+        // background: menutupi wallpaper total, dipasang tepat di bawah jam supaya jam tetap di atasnya
+        bg.layoutParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        var bgIdx = 0
+        if (sameHost) {
+            val cIdx = host.indexOfChild(clock)
+            val dv = dimView
+            val dIdx = if (dv != null && dv.parent === host) host.indexOfChild(dv) else -1
+            bgIdx = when {
+                dIdx >= 0 && dIdx < cIdx -> dIdx
+                cIdx >= 0 -> cIdx
+                else -> 0
             }
-            cover.clipToOutline = true
-        } catch (_: Throwable) { }
-        cover.setOnClickListener { toggleAlbumWallpaper(false) }
-        try { root.addView(bg, 0) } catch (_: Throwable) { try { root.addView(bg) } catch (_: Throwable) { } }
-        try { root.addView(cover) } catch (_: Throwable) { }
-        albumBgView = bg
-        albumCoverView = cover
-        return root
+        }
+        val curIdx = if (bg.parent === host) host.indexOfChild(bg) else -1
+        if (curIdx != bgIdx) {
+            (bg.parent as? ViewGroup)?.removeView(bg)
+            val idx = if (curIdx in 0 until bgIdx) bgIdx - 1 else bgIdx
+            try {
+                host.addView(bg, idx.coerceIn(0, host.childCount))
+            } catch (_: Throwable) {
+                try { host.addView(bg, 0) } catch (_: Throwable) { }
+            }
+        }
+
+        val cover = albumCoverView ?: ImageView(host.context).also {
+            it.scaleType = ImageView.ScaleType.CENTER_CROP
+            it.alpha = 0f
+            it.isClickable = true
+            it.setOnClickListener { toggleAlbumWallpaper(false) }
+            albumCoverView = it
+        }
+        val clp = cover.layoutParams as? FrameLayout.LayoutParams
+        if (clp == null || clp.width != side || clp.height != side) {
+            cover.layoutParams = FrameLayout.LayoutParams(side, side, android.view.Gravity.CENTER)
+            try {
+                val rad = side * 0.055f
+                cover.outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: Outline) {
+                        outline.setRoundRect(0, 0, view.width, view.height, rad)
+                    }
+                }
+                cover.clipToOutline = true
+            } catch (_: Throwable) { }
+        }
+        // cover selalu paling atas
+        if (cover.parent !== host || host.indexOfChild(cover) != host.childCount - 1) {
+            (cover.parent as? ViewGroup)?.removeView(cover)
+            try { host.addView(cover) } catch (_: Throwable) { }
+        }
+        return host
     }
 
     private fun enterAlbumWallpaper() {
@@ -3066,14 +3096,14 @@ class MainHook : IXposedHookLoadPackage {
         an.interpolator = DecelerateInterpolator()
         an.addUpdateListener {
             val t = it.animatedValue as Float
-            albumBgView?.alpha = t * 0.92f
+            albumBgView?.alpha = t
             albumCoverView?.alpha = t
             albumCoverView?.scaleX = 0.6f + 0.4f * t
             albumCoverView?.scaleY = 0.6f + 0.4f * t
         }
         an.addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationEnd(animation: Animator) {
-                albumBgView?.alpha = 0.92f
+                albumBgView?.alpha = 1f
                 albumCoverView?.alpha = 1f
                 albumCoverView?.scaleX = 1f
                 albumCoverView?.scaleY = 1f
@@ -3093,7 +3123,7 @@ class MainHook : IXposedHookLoadPackage {
         an.duration = (300f * Config.animScale).toLong().coerceIn(250L, 400L)
         an.addUpdateListener {
             val t = it.animatedValue as Float
-            bg?.alpha = t * 0.92f
+            bg?.alpha = t
             cover?.alpha = t
             cover?.scaleX = 0.6f + 0.4f * t
             cover?.scaleY = 0.6f + 0.4f * t
