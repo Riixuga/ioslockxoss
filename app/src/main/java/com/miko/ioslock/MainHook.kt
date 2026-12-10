@@ -3077,6 +3077,18 @@ class MainHook : IXposedHookLoadPackage {
         return host
     }
 
+    // sekali per aktivasi: data layer untuk memeriksa urutan jam dan background
+    private fun logAlbumLayer(host: ViewGroup) {
+        val bg = albumBgView
+        val clock = albumClockView?.get() ?: findClockView(host)
+        val bi = if (bg != null && bg.parent === host) host.indexOfChild(bg) else -1
+        val ci = if (clock != null && clock.parent === host) host.indexOfChild(clock) else -1
+        log(
+            "album: parent=${host.javaClass.name} anak=${host.childCount} " +
+                "bgIdx=$bi jamIdx=$ci elevBg=${bg?.elevation ?: -1f} elevJam=${clock?.elevation ?: -1f}"
+        )
+    }
+
     private fun enterAlbumWallpaper() {
         val sv = stackRef?.get() ?: return
         // pastikan cover yang dipakai adalah gambar terbaru, bukan placeholder abu-abu
@@ -3088,7 +3100,8 @@ class MainHook : IXposedHookLoadPackage {
         val rootView = sv.rootView as? ViewGroup ?: return
         val clock = findClockView(rootView)
         val root = (clock?.parent as? ViewGroup) ?: rootView
-        ensureAlbumWallpaper(root)
+        val albumHost = ensureAlbumWallpaper(root)
+        logAlbumLayer(albumHost)
         val bmp = mediaArtBmp
         albumCoverView?.setImageBitmap(bmp)
         val key = bmp?.let { System.identityHashCode(it).toString() + "|" + it.generationId } ?: ""
