@@ -232,7 +232,6 @@ class MainHook : IXposedHookLoadPackage {
     // Album Art Wallpaper mode
     @Volatile private var albumWallpaperMode = false
     private var albumWallpaperAnim: ValueAnimator? = null
-    private var albumWallpaperContainer: WeakReference<ViewGroup>? = null
     private var panelRef: WeakReference<Any>? = null
     private var albumBgView: View? = null
     private var albumCoverView: ImageView? = null
@@ -245,9 +244,10 @@ class MainHook : IXposedHookLoadPackage {
     private var albumCoverHost: WeakReference<FrameLayout>? = null
     private var albumPrepDone = false
     private var albumReattachAt = 0L
+    private var albumSyncPending = false
+    private var albumCoverHidden = false
     private var albumClickIv: WeakReference<ImageView>? = null
     private val albumElevSaved = HashMap<View, Float>()
-    private val albumHiddenWallpapers = ArrayList<View>()
     private val albumTransparentViews = WeakHashMap<View, Drawable?>()
 
     // mode media saja (keadaan 2B)
@@ -1820,27 +1820,8 @@ class MainHook : IXposedHookLoadPackage {
                     }
                 }
                 if (albumWallpaperMode) {
-                    if (!Config.albumWallpaperBg) toggleAlbumWallpaper(false)
-                    else {
-                        // SystemUI kadang membuat ulang tampilan kunci: pasang lagi lewat post
-                        val nowMs = SystemClock.uptimeMillis()
-                        val bgGone = albumBgView?.let { it.parent == null || !it.isAttachedToWindow } ?: true
-                        if (albumPrepDone && bgGone && nowMs - albumReattachAt > 1500L) {
-                            albumReattachAt = nowMs
-                            albumPrepDone = false
-                            postAlbum { if (albumWallpaperMode) enterAlbumWallpaper() }
-                        }
-                        val bmp = mediaArtBmp
-                        val key = bmp?.let { System.identityHashCode(it).toString() + "|" + it.generationId } ?: ""
-                        if (key != albumBgColorKey) {
-                            albumBgColorKey = key
-                            try {
-                                if (bmp != null && !bmp.isRecycled) albumCoverView?.setImageBitmap(bmp)
-                            } catch (_: Throwable) { }
-                            try { applyAlbumColors(bmp) } catch (_: Throwable) { }
-                        }
-                    }
-                } else {
+                    if (!Config.albumWallpaperBg) toggleAlbumWallpaper(false) else postAlbumSync()
+                } else if (albumCoverHidden) {
                     restoreAlbumCover()
                 }
             }
@@ -3005,6 +2986,7 @@ class MainHook : IXposedHookLoadPackage {
             restoreAlbumCover()
             restoreAlbumTransparent()
             albumBgColorKey = ""
+            albumSyncPending = false
         }
         applyState()
     }
@@ -3020,11 +3002,44 @@ class MainHook : IXposedHookLoadPackage {
         } catch (_: Throwable) { }
     }
 
+    // gambar dan warna diperbarui di luar layout/draw SystemUI
+    private fun postAlbumSync() {
+        if (albumSyncPending) return
+        albumSyncPending = true
+        postAlbum {
+            albumSyncPending = false
+            if (!albumWallpaperMode) return@postAlbum
+            // SystemUI kadang membuat ulang tampilan kunci: pasang lagi kalau latar lepas
+            val now = SystemClock.uptimeMillis()
+            val bgGone = albumBgView?.let { it.parent == null || !it.isAttachedToWindow } ?: true
+            if (albumPrepDone && bgGone && now - albumReattachAt > 1500L) {
+                albumReattachAt = now
+                albumPrepDone = false
+                enterAlbumWallpaper()
+                return@postAlbum
+            }
+            val bmp = mediaArtBmp
+            val key = bmp?.let { System.identityHashCode(it).toString() + "|" + it.generationId } ?: ""
+            if (key != albumBgColorKey) {
+                albumBgColorKey = key
+                albumCoverView?.setImageBitmap(bmp)
+                applyAlbumColors(bmp)
+                if (bmp != null) albumBgView?.alpha = 1f
+            }
+        }
+    }
+
     private fun ensureAlbumWallpaper(root: ViewGroup): ViewGroup {
-        // host yang sama dengan jam: wallpaper berada di bawah host, jam di atas host
+        // host yang sama dengan jam: latar di bawah jam, jam di atas latar
         val clock = findClockView(root)
         var host = (clock?.parent as? ViewGroup) ?: root
         if (!host.isAttachedToWindow || unsafeHost(host)) host = root
+        // cover butuh FrameLayout supaya bisa di tengah: pakai induk FrameLayout terdekat
+        if (host !is FrameLayout) {
+            var p: ViewGroup? = host
+            while (p != null && p !is FrameLayout) p = p.parent as? ViewGroup
+            if (p is FrameLayout) host = p
+        }
         val sameHost = clock != null && clock.parent === host
 
         val dm = host.resources.displayMetrics
@@ -3145,62 +3160,6 @@ class MainHook : IXposedHookLoadPackage {
         albumElevSaved.clear()
     }
 
-    // sembunyikan lapisan wallpaper bawaan supaya background album yang terlihat
-    private fun hideStockWallpaper(host: ViewGroup) {
-        val found = ArrayList<View>()
-        fun walk(g: ViewGroup, depth: Int) {
-            if (depth > 6) return
-            for (i in 0 until g.childCount) {
-                val c = g.getChildAt(i) ?: continue
-                if (c === albumBgView || c === albumCoverHost?.get() || c === albumCoverView) continue
-                val n = c.javaClass.name
-                if (n.contains("Wallpaper") || n.contains("wallpaper")) found.add(c)
-                else if (c is ViewGroup) walk(c, depth + 1)
-            }
-        }
-        try { walk(host, 0) } catch (_: Throwable) { }
-        for (v in found) {
-            try {
-                if (albumHiddenWallpapers.none { it === v }) {
-                    albumHiddenWallpapers.add(v)
-                    v.visibility = View.INVISIBLE
-                }
-            } catch (_: Throwable) { }
-        }
-        if (found.isNotEmpty()) log("album: wallpaper disembunyikan ${found.size}")
-    }
-
-    private fun restoreStockWallpaper() {
-        for (v in albumHiddenWallpapers) {
-            try { if (v.visibility != View.VISIBLE) v.visibility = View.VISIBLE } catch (_: Throwable) { }
-        }
-        albumHiddenWallpapers.clear()
-    }
-
-    // sekali per aktivasi: data layer untuk memeriksa urutan jam dan background
-    private fun logAlbumLayer(host: ViewGroup) {
-        val bg = albumBgView
-        val clock = albumClockView?.get() ?: findClockView(host)
-        val bi = if (bg != null && bg.parent === host) host.indexOfChild(bg) else -1
-        val ci = if (clock != null && clock.parent === host) host.indexOfChild(clock) else -1
-        log(
-            "album: parent=${host.javaClass.name} anak=${host.childCount} " +
-                "bgIdx=$bi jamIdx=$ci elevBg=${bg?.elevation ?: -1f} elevJam=${clock?.elevation ?: -1f}"
-        )
-        try {
-            val sb = StringBuilder("album: isi=")
-            for (i in 0 until host.childCount) {
-                val c = host.getChildAt(i)
-                sb.append(i).append(':').append(c.javaClass.simpleName)
-                sb.append('[').append(c.width).append('x').append(c.height).append(']')
-                if (c.visibility != View.VISIBLE) sb.append("(tak tampak)")
-                if (c.elevation > 0f) sb.append("e").append(c.elevation)
-                if (i < host.childCount - 1) sb.append(", ")
-            }
-            log(sb.toString())
-        } catch (_: Throwable) { }
-    }
-
     private fun enterAlbumWallpaper() {
         val sv = stackRef?.get() ?: return
         albumReattachAt = SystemClock.uptimeMillis()
@@ -3214,14 +3173,15 @@ class MainHook : IXposedHookLoadPackage {
         val clock = findClockView(rootView)
         val root = (clock?.parent as? ViewGroup) ?: rootView
         val albumHost = ensureAlbumWallpaper(root)
-        logAlbumLayer(albumHost)
-        val bmp = mediaArtBmp
-        albumCoverView?.setImageBitmap(bmp)
+        val bmp = mediaArtBmp?.takeIf { artDetailScore(it) > 0f }
         val key = bmp?.let { System.identityHashCode(it).toString() + "|" + it.generationId } ?: ""
         if (key != albumBgColorKey) {
             albumBgColorKey = key
+            albumCoverView?.setImageBitmap(bmp)
             applyAlbumColors(bmp)
         }
+        val hasArt = bmp != null
+        log("album: host=${albumHost.javaClass.simpleName} anak=${albumHost.childCount} art=${bmp?.width}x${bmp?.height}")
         // bagian struktur cukup sekali per aktivasi, dan sudah di luar layout/draw
         val mrNow = mediaRowRef?.get()
         try { hideOriginalCover() } catch (_: Throwable) { }
@@ -3243,7 +3203,8 @@ class MainHook : IXposedHookLoadPackage {
         an.addUpdateListener {
             val t = it.animatedValue as Float
             try {
-                albumBgView?.alpha = t
+                // tanpa cover yang jelas, latar dibiarkan tersembunyi supaya wallpaper asli terlihat
+                albumBgView?.alpha = if (hasArt) t else 0f
                 albumCoverView?.alpha = t
                 albumCoverView?.scaleX = 0.6f + 0.4f * t
                 albumCoverView?.scaleY = 0.6f + 0.4f * t
@@ -3251,7 +3212,7 @@ class MainHook : IXposedHookLoadPackage {
         }
         an.addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationEnd(animation: Animator) {
-                albumBgView?.alpha = 1f
+                albumBgView?.alpha = if (hasArt) 1f else 0f
                 albumCoverView?.alpha = 1f
                 albumCoverView?.scaleX = 1f
                 albumCoverView?.scaleY = 1f
@@ -3295,13 +3256,13 @@ class MainHook : IXposedHookLoadPackage {
         albumCoverView = null
         albumCoverHost = null
         albumPrepDone = false
+        albumSyncPending = false
         try {
             albumClockView?.get()?.let { if (albumClockElevation >= 0f) it.elevation = albumClockElevation }
         } catch (_: Throwable) { }
         albumClockView = null
         albumClockElevation = -1f
         try { restoreAlbumLayers() } catch (_: Throwable) { }
-        try { restoreStockWallpaper() } catch (_: Throwable) { }
         // melepas view juga di luar layout/draw
         postAlbum {
             try { (wrap?.parent as? ViewGroup)?.removeView(wrap) } catch (_: Throwable) { }
@@ -3310,52 +3271,15 @@ class MainHook : IXposedHookLoadPackage {
         }
     }
 
-    // warna dominan + warna highlight (warna yang menonjol walau porsinya kecil)
+    // cover tanpa detail (placeholder abu-abu) tidak dipakai: latar tetap tersembunyi
     private fun applyAlbumColors(bmp: Bitmap?) {
-        val doms = extractDominantColors(bmp)
-        val accents = extractAccentColors(bmp, doms)
-        (albumBgView as? AlbumWallpaperBgView)?.setBitmap(bmp)
-        (albumBgView as? AlbumWallpaperBgView)?.setColors(doms, accents)
-    }
-
-    private fun extractAccentColors(bmp: Bitmap?, dominants: List<Int>, count: Int = 3): List<Int> {
-        if (bmp == null || bmp.isRecycled) return emptyList()
-        val small = try { Bitmap.createScaledBitmap(bmp, 48, 48, true) } catch (_: Throwable) { return emptyList() }
-        if (small.isRecycled) return emptyList()
-        val buckets = HashMap<Int, Int>()
-        val total = (small.width * small.height).coerceAtLeast(1)
-        for (y in 0 until small.height) {
-            for (x in 0 until small.width) {
-                val c = small.getPixel(x, y)
-                val r = (Color.red(c) shr 5) shl 5
-                val g = (Color.green(c) shr 5) shl 5
-                val b = (Color.blue(c) shr 5) shl 5
-                val key = (r shl 16) or (g shl 8) or b
-                buckets[key] = (buckets[key] ?: 0) + 1
-            }
+        val view = albumBgView as? AlbumWallpaperBgView ?: return
+        if (bmp == null || bmp.isRecycled || artDetailScore(bmp) <= 0f) {
+            view.setBitmap(null)
+            return
         }
-        val hsv = FloatArray(3)
-        val base = dominants.firstOrNull() ?: Color.DKGRAY
-        data class Cand(val color: Int, val sat: Float, val score: Float)
-        val cands = ArrayList<Cand>()
-        for (e in buckets.entries) {
-            Color.colorToHSV(e.key, hsv)
-            val share = e.value.toFloat() / total
-            // warna jenuh dan terang dapat nilai tinggi, warna dasar ditolak
-            val score = hsv[1] * 0.72f + hsv[2] * 0.28f - share * 0.30f
-            if (hsv[1] < 0.25f || hsv[2] < 0.15f) continue
-            if (colorDistance(e.key, base) < 55f) continue
-            cands.add(Cand(e.key, hsv[1], score))
-        }
-        cands.sortByDescending { it.score }
-        val out = ArrayList<Int>()
-        for (c in cands) {
-            if (out.none { colorDistance(it, c.color) < 55f }) {
-                out.add(c.color)
-                if (out.size >= count) break
-            }
-        }
-        return out
+        view.setBitmap(bmp)
+        view.setBaseColor(extractDominantColors(bmp).firstOrNull() ?: Color.DKGRAY)
     }
 
     // cover kecil di media player mengecil dan memudar keluar
@@ -3389,10 +3313,12 @@ class MainHook : IXposedHookLoadPackage {
         })
         albumCoverAnim = an
         an.start()
+        albumCoverHidden = true
     }
 
     // cover kecil muncul lagi dengan membesar dan memudar masuk
     private fun restoreAlbumCover() {
+        albumCoverHidden = false
         val row = mediaRowRef?.get()
         val candidates = mutableListOf<ImageView>()
         albumOriginalCover?.get()?.let { candidates.add(it) }
