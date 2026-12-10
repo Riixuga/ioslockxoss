@@ -3257,6 +3257,7 @@ class MainHook : IXposedHookLoadPackage {
         albumCoverHost = null
         albumPrepDone = false
         albumSyncPending = false
+        try { dimView?.elevation = 0f } catch (_: Throwable) { }
         try {
             albumClockView?.get()?.let { if (albumClockElevation >= 0f) it.elevation = albumClockElevation }
         } catch (_: Throwable) { }
@@ -4220,6 +4221,12 @@ class MainHook : IXposedHookLoadPackage {
             host.addView(cur, idx, ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
+        // wallpaper album memakai elevasi tinggi (latar 4, jam 6, media 8, cover 10),
+        // jadi dim harus lebih tinggi supaya tetap terlihat saat notifikasi digeser
+        try {
+            val want = if (albumWallpaperMode) 24f else 0f
+            if (cur.elevation != want) cur.elevation = want
+        } catch (_: Throwable) { }
         return cur
     }
 
