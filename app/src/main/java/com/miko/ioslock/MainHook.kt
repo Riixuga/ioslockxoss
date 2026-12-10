@@ -2624,7 +2624,7 @@ class MainHook : IXposedHookLoadPackage {
         var bestScore = -1e9f
         fun walk(v: View, depth: Int) {
             if (depth > 9) return
-            if (v is ImageView && v.visibility == View.VISIBLE && v.drawable != null && v.width > 0 && v.height > 0) {
+            if (v is ImageView && v.visibility == View.VISIBLE && (v.drawable != null || v.background != null) && v.width > 0 && v.height > 0) {
                 val w = v.width.toFloat()
                 val h = v.height.toFloat()
                 val area = w * h
@@ -2635,6 +2635,8 @@ class MainHook : IXposedHookLoadPackage {
                 if (area > cardArea * 0.55f) sc -= 80f
                 sc += min(area / (d * d), 30000f) / 600f
                 if (id.contains("album") || id.contains("cover") || id.contains("artwork") || id.contains("art")) sc += 60f
+                // gambar yang hanya punya background lebih lemah dari gambar di drawable
+                if (v.drawable == null) sc -= 25f
                 if (id.contains("bg") || id.contains("background") || id.contains("blur") || id.contains("backdrop") ||
                     id.contains("scrim") || id.contains("gradient") || id.contains("icon") || id.contains("badge")
                 ) sc -= 70f
@@ -2656,12 +2658,13 @@ class MainHook : IXposedHookLoadPackage {
         val panel = panelRef?.get()
         val keyBase = System.identityHashCode(iv?.drawable).toString() + "|" + System.identityHashCode(iv?.background).toString()
         val key = keyBase + "|" + mediaTitle + "|" + System.identityHashCode(li)
-        if (key == mediaArtKey) return
+        val cachedOk = mediaArtBmp?.let { artDetailScore(it) > 0f } == true
+        if (key == mediaArtKey && cachedOk) return
         if (now - mediaArtFailAt < 1500L) return
-        // try sources in order: album view background, album view drawable, panel prev artwork, media data artwork icon
+        // try sources in order: album view drawable, album view background, panel prev artwork, media data artwork icon
         val candidates = ArrayList<Drawable?>()
-        iv?.background?.let { candidates.add(it) }
         iv?.drawable?.let { candidates.add(it) }
+        iv?.background?.let { candidates.add(it) }
         // panel previous artwork (mPrevArtwork)
         if (panel != null) {
             for (fname in listOf("mPrevArtwork", "prevArtwork")) {
@@ -2699,17 +2702,82 @@ class MainHook : IXposedHookLoadPackage {
         // large icon from notification
         if (li != null) try { li.loadDrawable(row.context) } catch (_: Throwable) { null }?.let { candidates.add(it) }
 
-        var bmp: Bitmap? = null
+        var firstAny: Bitmap? = null
+        var best: Bitmap? = null
+        var bestScore = 0f
         for (dr in candidates) {
-            bmp = extractBitmapFromDrawable(dr)
-            if (bmp != null) break
+            val bmp = extractBitmapFromDrawable(dr) ?: continue
+            if (firstAny == null) firstAny = bmp
+            val sc = artDetailScore(bmp)
+            if (sc > bestScore) { bestScore = sc; best = bmp }
         }
-        if (bmp != null) {
-            mediaArtBmp = bmp
+        // placeholder abu-abu polos tidak dipakai selama ada gambar yang punya detail
+        val picked = best ?: firstAny
+        if (picked != null) {
+            mediaArtBmp = picked
             mediaArtKey = key
-        } else {
-            mediaArtFailAt = now
+            mediaArtFailAt = 0L
+            return
         }
+        // sebagian pemutar menggambar cover di anak view: ambil tampilan view-nya
+        if (iv != null) captureArtView(iv)?.let {
+            mediaArtBmp = it
+            mediaArtKey = key
+            mediaArtFailAt = 0L
+            return
+        }
+        mediaArtFailAt = now
+    }
+
+    /** Skor detail gambar: 0 atau kurang berarti placeholder polos (mis. kotak abu-abu). */
+    private fun artDetailScore(bmp: Bitmap): Float {
+        if (bmp.isRecycled) return -1f
+        if (bmp.width < 16 || bmp.height < 16) return -1f
+        if (bmp.config == Bitmap.Config.HARDWARE) return 1f
+        return try {
+            val s = Bitmap.createScaledBitmap(bmp, 32, 32, true)
+            val colors = HashSet<Int>()
+            var sum = 0.0
+            var sum2 = 0.0
+            var n = 0
+            var opaque = 0
+            for (y in 0 until s.height) {
+                for (x in 0 until s.width) {
+                    val c = s.getPixel(x, y)
+                    if (Color.alpha(c) < 32) continue
+                    opaque++
+                    colors.add(((Color.red(c) shr 4) shl 8) or ((Color.green(c) shr 4) shl 4) or (Color.blue(c) shr 4))
+                    val lum = (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000.0
+                    sum += lum
+                    sum2 += lum * lum
+                    n++
+                }
+            }
+            if (s !== bmp) s.recycle()
+            if (n == 0 || opaque < 32) return -1f
+            val mean = sum / n
+            val std = kotlin.math.sqrt((sum2 / n - mean * mean).coerceAtLeast(0.0))
+            if (colors.size < 6 || std < 8.0) return -1f
+            (colors.size * 2.0 + std).toFloat()
+        } catch (_: Throwable) { -1f }
+    }
+
+    private fun captureArtView(v: ImageView): Bitmap? {
+        val w = v.width
+        val h = v.height
+        if (w <= 0 || h <= 0) return null
+        return try {
+            val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val c = Canvas(out)
+            val dr = v.drawable
+            if (dr != null) {
+                dr.setBounds(0, 0, w, h)
+                dr.draw(c)
+            } else {
+                v.draw(c)
+            }
+            if (artDetailScore(out) <= 0f) null else out
+        } catch (_: Throwable) { null }
     }
 
     private fun unwrapDrawable(d: Drawable?, depth: Int = 0): Drawable? {
@@ -2823,15 +2891,20 @@ class MainHook : IXposedHookLoadPackage {
     }
 
     private fun refreshMedia(g: ViewGroup): View? {
+        val now = SystemClock.uptimeMillis()
         if (soloMedia) {
             val s = soloCardRef?.get() as? View
             if (s != null && alive(s) && isMediaCard(s)) {
                 mediaRowRef = WeakReference(s)
                 mediaAvailable = true
+                // mode pil/solo: judul dan cover harus tetap diperbarui
+                val meta = metaOf(s)
+                if (meta[0].isNotBlank()) mediaTitle = meta[0]
+                if (meta[1].isNotBlank()) mediaText = meta[1] else if (meta[2].isNotBlank()) mediaText = meta[2]
+                refreshArt(s, now)
                 return s
             }
         }
-        val now = SystemClock.uptimeMillis()
         val cached = mediaRowRef?.get() as? View
         if (cached != null && alive(cached) && isMediaCard(cached) && now - mediaScanAt < 300L) {
             mediaAvailable = true
@@ -2964,6 +3037,12 @@ class MainHook : IXposedHookLoadPackage {
 
     private fun enterAlbumWallpaper() {
         val sv = stackRef?.get() ?: return
+        // pastikan cover yang dipakai adalah gambar terbaru, bukan placeholder abu-abu
+        mediaRowRef?.get()?.let { row ->
+            if (mediaArtBmp?.let { artDetailScore(it) > 0f } != true) mediaArtKey = ""
+            mediaArtFailAt = 0L
+            refreshArt(row, SystemClock.uptimeMillis())
+        }
         val rootView = sv.rootView as? ViewGroup ?: return
         val clock = findClockView(rootView)
         val root = (clock?.parent as? ViewGroup) ?: rootView
