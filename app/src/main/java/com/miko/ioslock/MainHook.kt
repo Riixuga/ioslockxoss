@@ -242,6 +242,10 @@ class MainHook : IXposedHookLoadPackage {
     private var albumCoverAnim: ValueAnimator? = null
     private var albumClockView: WeakReference<View>? = null
     private var albumClockElevation = -1f
+    private var albumCoverHost: WeakReference<FrameLayout>? = null
+    private var albumPrepDone = false
+    private val albumElevSaved = HashMap<View, Float>()
+    private val albumHiddenWallpapers = ArrayList<View>()
     private val albumTransparentViews = WeakHashMap<View, Drawable?>()
 
     // mode media saja (keadaan 2B)
@@ -1817,23 +1821,28 @@ class MainHook : IXposedHookLoadPackage {
                         val clock = rootView?.let { findClockView(it) }
                         val root = (clock?.parent as? ViewGroup) ?: rootView
                         if (root != null) {
-                            ensureAlbumWallpaper(root)
+                            val host = ensureAlbumWallpaper(root)
                             albumCoverView?.setImageBitmap(mediaArtBmp)
                             val key = mediaArtBmp?.let { System.identityHashCode(it).toString() + "|" + it.generationId } ?: ""
                             if (key != albumBgColorKey) {
                                 albumBgColorKey = key
-                                (albumBgView as? AlbumWallpaperBgView)?.setBitmap(mediaArtBmp)
-                                (albumBgView as? AlbumWallpaperBgView)?.setColors(extractDominantColors(mediaArtBmp))
+                                applyAlbumColors(mediaArtBmp)
                             }
-                            hideOriginalCover()
-                            val mr = mediaRowRef?.get()
-                            // buat media player tembus ke background warna blur statis
-                            makeTransparentTree(mr)
-                            makeTransparentAncestors(mr, root)
-                            val cv = findClockView(root)
-                            // jam tetap di depan wallpaper, hanya background-nya yang transparan
-                            makeTransparent(cv)
-                            makeTransparentAncestors(cv, root)
+                            // bagian ini cukup sekali, bukan tiap frame
+                            if (!albumPrepDone) {
+                                albumPrepDone = true
+                                hideOriginalCover()
+                                val mr = mediaRowRef?.get()
+                                // buat media player tembus ke background warna blur statis
+                                makeTransparentTree(mr)
+                                makeTransparentAncestors(mr, root)
+                                val cv = findClockView(root)
+                                // jam tetap di depan wallpaper, hanya background-nya yang transparan
+                                makeTransparent(cv)
+                                makeTransparentAncestors(cv, root)
+                                raiseAlbumLayers(host, listOf(mr))
+                                hideStockWallpaper(host)
+                            }
                         }
                     }
                 } else {
@@ -2991,7 +3000,18 @@ class MainHook : IXposedHookLoadPackage {
         if (on && !Config.albumWallpaperBg) return
         if (on == albumWallpaperMode) return
         albumWallpaperMode = on
-        if (on) enterAlbumWallpaper() else exitAlbumWallpaper()
+        if (on) {
+            try {
+                enterAlbumWallpaper()
+            } catch (t: Throwable) {
+                log("album: gagal masuk: ${android.util.Log.getStackTraceString(t)}")
+                albumWallpaperMode = false
+                albumWallpaperAnim?.cancel()
+                hideAlbumWallpaper()
+                restoreAlbumCover()
+                restoreAlbumTransparent()
+            }
+        } else exitAlbumWallpaper()
         if (!on) {
             restoreAlbumCover()
             restoreAlbumTransparent()
@@ -3016,8 +3036,10 @@ class MainHook : IXposedHookLoadPackage {
             albumBgView = it
         }
         // background: menutupi wallpaper total, dipasang tepat di bawah jam supaya jam tetap di atasnya
-        bg.layoutParams = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        if (bg.layoutParams !is FrameLayout.LayoutParams) {
+            bg.layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
         // pindahkan background hanya kalau belum ada, atau kalau dia berada di atas jam
         val curIdx = if (bg.parent === host) host.indexOfChild(bg) else -1
         val clockIdx = if (sameHost) host.indexOfChild(clock) else -1
@@ -3038,23 +3060,48 @@ class MainHook : IXposedHookLoadPackage {
                 try { host.addView(bg, 0) } catch (_: Throwable) { }
             }
         }
-        // jaminan tambahan: jam selalu digambar setelah background (elevation lebih tinggi)
+        // wallpaper bawaan ditutup: naikkan background, jam, dan kartu media
+        try { if (bg.elevation < 4f) bg.elevation = 4f } catch (_: Throwable) { }
         if (clock != null) {
             try {
                 if (albumClockView?.get() !== clock) {
                     albumClockView = WeakReference(clock)
                     albumClockElevation = clock.elevation
                 }
-                if (clock.elevation < 12f) clock.elevation = 12f
+                if (clock.elevation < 6f) clock.elevation = 6f
             } catch (_: Throwable) { }
         }
 
+        // cover dibungkus FrameLayout penuh layar supaya bisa di tengah
+        var wrap = albumCoverHost?.get()
         val cover = albumCoverView ?: ImageView(host.context).also {
             it.scaleType = ImageView.ScaleType.CENTER_CROP
             it.alpha = 0f
             it.isClickable = true
             it.setOnClickListener { toggleAlbumWallpaper(false) }
             albumCoverView = it
+        }
+        if (wrap == null || wrap.parent !== host) {
+            val old = albumCoverHost?.get()
+            if (old != null) (old.parent as? ViewGroup)?.removeView(old)
+            wrap = FrameLayout(host.context).apply {
+                clipChildren = false
+                clipToPadding = false
+                setLayerType(View.LAYER_TYPE_NONE, null)
+                try { elevation = 10f } catch (_: Throwable) { }
+            }
+            if (cover.parent !== wrap) {
+                (cover.parent as? ViewGroup)?.removeView(cover)
+                wrap.addView(cover)
+            }
+            wrap.layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            try { host.addView(wrap) } catch (_: Throwable) { }
+            albumCoverHost = WeakReference(wrap)
+        }
+        if (cover.parent !== wrap) {
+            (cover.parent as? ViewGroup)?.removeView(cover)
+            try { wrap.addView(cover) } catch (_: Throwable) { }
         }
         val clp = cover.layoutParams as? FrameLayout.LayoutParams
         if (clp == null || clp.width != side || clp.height != side) {
@@ -3069,12 +3116,65 @@ class MainHook : IXposedHookLoadPackage {
                 cover.clipToOutline = true
             } catch (_: Throwable) { }
         }
-        // cover selalu paling atas
-        if (cover.parent !== host || host.indexOfChild(cover) != host.childCount - 1) {
-            (cover.parent as? ViewGroup)?.removeView(cover)
-            try { host.addView(cover) } catch (_: Throwable) { }
+        // wrapper cover selalu paling atas
+        if (host.indexOfChild(wrap) != host.childCount - 1) {
+            (wrap.parent as? ViewGroup)?.removeView(wrap)
+            try { host.addView(wrap) } catch (_: Throwable) { }
         }
         return host
+    }
+
+    // naikkan layar media dan jam supaya berada di atas background wallpaper album
+    private fun raiseAlbumLayers(host: ViewGroup, views: List<View?>) {
+        for (v in views) {
+            var cur: View? = v
+            while (cur != null && cur !== host) {
+                try {
+                    if (!albumElevSaved.containsKey(cur)) albumElevSaved[cur] = cur.elevation
+                    if (cur.elevation < 8f) cur.elevation = 8f
+                } catch (_: Throwable) { }
+                cur = cur.parent as? View
+            }
+        }
+    }
+
+    private fun restoreAlbumLayers() {
+        for ((v, e) in albumElevSaved.entries.toList()) {
+            try { v.elevation = e } catch (_: Throwable) { }
+        }
+        albumElevSaved.clear()
+    }
+
+    // sembunyikan lapisan wallpaper bawaan supaya background album yang terlihat
+    private fun hideStockWallpaper(host: ViewGroup) {
+        val found = ArrayList<View>()
+        fun walk(g: ViewGroup, depth: Int) {
+            if (depth > 6) return
+            for (i in 0 until g.childCount) {
+                val c = g.getChildAt(i) ?: continue
+                if (c === albumBgView || c === albumCoverHost?.get() || c === albumCoverView) continue
+                val n = c.javaClass.name
+                if (n.contains("Wallpaper") || n.contains("wallpaper")) found.add(c)
+                else if (c is ViewGroup) walk(c, depth + 1)
+            }
+        }
+        try { walk(host, 0) } catch (_: Throwable) { }
+        for (v in found) {
+            try {
+                if (albumHiddenWallpapers.none { it === v }) {
+                    albumHiddenWallpapers.add(v)
+                    v.visibility = View.INVISIBLE
+                }
+            } catch (_: Throwable) { }
+        }
+        if (found.isNotEmpty()) log("album: wallpaper disembunyikan ${found.size}")
+    }
+
+    private fun restoreStockWallpaper() {
+        for (v in albumHiddenWallpapers) {
+            try { if (v.visibility != View.VISIBLE) v.visibility = View.VISIBLE } catch (_: Throwable) { }
+        }
+        albumHiddenWallpapers.clear()
     }
 
     // sekali per aktivasi: data layer untuk memeriksa urutan jam dan background
@@ -3087,6 +3187,18 @@ class MainHook : IXposedHookLoadPackage {
             "album: parent=${host.javaClass.name} anak=${host.childCount} " +
                 "bgIdx=$bi jamIdx=$ci elevBg=${bg?.elevation ?: -1f} elevJam=${clock?.elevation ?: -1f}"
         )
+        try {
+            val sb = StringBuilder("album: isi=")
+            for (i in 0 until host.childCount) {
+                val c = host.getChildAt(i)
+                sb.append(i).append(':').append(c.javaClass.simpleName)
+                sb.append('[').append(c.width).append('x').append(c.height).append(']')
+                if (c.visibility != View.VISIBLE) sb.append("(tak tampak)")
+                if (c.elevation > 0f) sb.append("e").append(c.elevation)
+                if (i < host.childCount - 1) sb.append(", ")
+            }
+            log(sb.toString())
+        } catch (_: Throwable) { }
     }
 
     private fun enterAlbumWallpaper() {
@@ -3107,9 +3219,9 @@ class MainHook : IXposedHookLoadPackage {
         val key = bmp?.let { System.identityHashCode(it).toString() + "|" + it.generationId } ?: ""
         if (key != albumBgColorKey) {
             albumBgColorKey = key
-            (albumBgView as? AlbumWallpaperBgView)?.setBitmap(bmp)
-            (albumBgView as? AlbumWallpaperBgView)?.setColors(extractDominantColors(bmp))
+            applyAlbumColors(bmp)
         }
+        albumPrepDone = false
         hideOriginalCover()
         albumBgView?.alpha = 0f
         albumCoverView?.alpha = 0f
@@ -3121,10 +3233,12 @@ class MainHook : IXposedHookLoadPackage {
         an.interpolator = DecelerateInterpolator()
         an.addUpdateListener {
             val t = it.animatedValue as Float
-            albumBgView?.alpha = t
-            albumCoverView?.alpha = t
-            albumCoverView?.scaleX = 0.6f + 0.4f * t
-            albumCoverView?.scaleY = 0.6f + 0.4f * t
+            try {
+                albumBgView?.alpha = t
+                albumCoverView?.alpha = t
+                albumCoverView?.scaleX = 0.6f + 0.4f * t
+                albumCoverView?.scaleY = 0.6f + 0.4f * t
+            } catch (_: Throwable) { }
         }
         an.addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationEnd(animation: Animator) {
@@ -3148,10 +3262,12 @@ class MainHook : IXposedHookLoadPackage {
         an.duration = (300f * Config.animScale).toLong().coerceIn(250L, 400L)
         an.addUpdateListener {
             val t = it.animatedValue as Float
-            bg?.alpha = t
-            cover?.alpha = t
-            cover?.scaleX = 0.6f + 0.4f * t
-            cover?.scaleY = 0.6f + 0.4f * t
+            try {
+                bg?.alpha = t
+                cover?.alpha = t
+                cover?.scaleX = 0.6f + 0.4f * t
+                cover?.scaleY = 0.6f + 0.4f * t
+            } catch (_: Throwable) { }
         }
         an.addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationEnd(animation: Animator) {
@@ -3165,21 +3281,77 @@ class MainHook : IXposedHookLoadPackage {
     private fun hideAlbumWallpaper() {
         val bg = albumBgView
         val cover = albumCoverView
+        val wrap = albumCoverHost?.get()
+        try { (wrap?.parent as? ViewGroup)?.removeView(wrap) } catch (_: Throwable) { }
+        try { (wrap)?.removeView(cover) } catch (_: Throwable) { }
         try { (bg?.parent as? ViewGroup)?.removeView(bg) } catch (_: Throwable) { }
         try { (cover?.parent as? ViewGroup)?.removeView(cover) } catch (_: Throwable) { }
         albumBgView = null
         albumCoverView = null
+        albumCoverHost = null
+        albumPrepDone = false
         try {
             albumClockView?.get()?.let { if (albumClockElevation >= 0f) it.elevation = albumClockElevation }
         } catch (_: Throwable) { }
         albumClockView = null
         albumClockElevation = -1f
+        restoreAlbumLayers()
+        restoreStockWallpaper()
+    }
+
+    // warna dominan + warna highlight (warna yang menonjol walau porsinya kecil)
+    private fun applyAlbumColors(bmp: Bitmap?) {
+        val doms = extractDominantColors(bmp)
+        val accents = extractAccentColors(bmp, doms)
+        (albumBgView as? AlbumWallpaperBgView)?.setBitmap(bmp)
+        (albumBgView as? AlbumWallpaperBgView)?.setColors(doms, accents)
+    }
+
+    private fun extractAccentColors(bmp: Bitmap?, dominants: List<Int>, count: Int = 3): List<Int> {
+        if (bmp == null || bmp.isRecycled) return emptyList()
+        val small = try { Bitmap.createScaledBitmap(bmp, 48, 48, true) } catch (_: Throwable) { return emptyList() }
+        if (small.isRecycled) return emptyList()
+        val buckets = HashMap<Int, Int>()
+        val total = (small.width * small.height).coerceAtLeast(1)
+        for (y in 0 until small.height) {
+            for (x in 0 until small.width) {
+                val c = small.getPixel(x, y)
+                val r = (Color.red(c) shr 5) shl 5
+                val g = (Color.green(c) shr 5) shl 5
+                val b = (Color.blue(c) shr 5) shl 5
+                val key = (r shl 16) or (g shl 8) or b
+                buckets[key] = (buckets[key] ?: 0) + 1
+            }
+        }
+        val hsv = FloatArray(3)
+        val base = dominants.firstOrNull() ?: Color.DKGRAY
+        data class Cand(val color: Int, val sat: Float, val score: Float)
+        val cands = ArrayList<Cand>()
+        for (e in buckets.entries) {
+            Color.colorToHSV(e.key, hsv)
+            val share = e.value.toFloat() / total
+            // warna jenuh dan terang dapat nilai tinggi, warna dasar ditolak
+            val score = hsv[1] * 0.72f + hsv[2] * 0.28f - share * 0.30f
+            if (hsv[1] < 0.25f || hsv[2] < 0.15f) continue
+            if (colorDistance(e.key, base) < 55f) continue
+            cands.add(Cand(e.key, hsv[1], score))
+        }
+        cands.sortByDescending { it.score }
+        val out = ArrayList<Int>()
+        for (c in cands) {
+            if (out.none { colorDistance(it, c.color) < 55f }) {
+                out.add(c.color)
+                if (out.size >= count) break
+            }
+        }
+        return out
     }
 
     // cover kecil di media player mengecil dan memudar keluar
     private fun hideOriginalCover() {
         val row = mediaRowRef?.get() ?: return
         val iv = bestArtView(row) ?: return
+        if (albumOriginalCover?.get() === iv && iv.alpha <= 0.01f) return
         if (albumOriginalCover?.get() !== iv) {
             albumOriginalCover = WeakReference(iv)
             albumOriginalAlpha = if (iv.alpha <= 0.01f) 1f else iv.alpha

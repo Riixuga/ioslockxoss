@@ -9,19 +9,18 @@ import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.SystemClock
 import android.view.View
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 
 class AlbumWallpaperBgView(context: Context) : View(context) {
 
     private var bitmap: Bitmap? = null
     private var colors: List<Int> = emptyList()
+    private var accents: List<Int> = emptyList()
     private var blurred: Bitmap? = null
-
-    init {
-        setLayerType(LAYER_TYPE_SOFTWARE, null)
-    }
 
     fun setBitmap(bmp: Bitmap?) {
         bitmap = bmp
@@ -29,8 +28,10 @@ class AlbumWallpaperBgView(context: Context) : View(context) {
         invalidate()
     }
 
-    fun setColors(cs: List<Int>) {
+    // colors = warna dominan, accents = warna highlight yang menonjol
+    fun setColors(cs: List<Int>, hl: List<Int> = emptyList()) {
         colors = if (cs.isNotEmpty()) cs else emptyList()
+        accents = if (hl.isNotEmpty()) hl else emptyList()
         invalidate()
     }
 
@@ -40,21 +41,17 @@ class AlbumWallpaperBgView(context: Context) : View(context) {
         val bmp = bitmap ?: return
         if (bmp.isRecycled) return
         try {
-            val targetW = max(bmp.width, 1080)
+            // kecilkan dulu supaya blur murah dan hemat memori
+            val targetW = min(bmp.width, 540).coerceAtLeast(1)
             val scale = targetW.toFloat() / bmp.width.coerceAtLeast(1).toFloat()
             val w = (bmp.width * scale).toInt().coerceAtLeast(1)
             val h = (bmp.height * scale).toInt().coerceAtLeast(1)
             val scaled = Bitmap.createScaledBitmap(bmp, w, h, true)
-            val out = boxBlur(scaled, 240)
+            val out = boxBlur(scaled, 96)
             blurred = out
-            if (scaled !== bmp && scaled !== out) scaled.recycle()
+            if (scaled !== out && scaled !== bmp) scaled.recycle()
         } catch (_: Throwable) {
-            try {
-                val targetW = max(bmp.width, 1080)
-                val scale = targetW.toFloat() / bmp.width.coerceAtLeast(1).toFloat()
-                blurred = Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt().coerceAtLeast(1),
-                    (bmp.height * scale).toInt().coerceAtLeast(1), true)
-            } catch (_: Throwable) { }
+            blurred = null
         }
     }
 
@@ -122,40 +119,64 @@ class AlbumWallpaperBgView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        try {
+            drawScene(canvas)
+        } catch (_: Throwable) { }
+        // latar bergerak pelan: gambar ulang beberapa kali per detik
+        if (isAttachedToWindow) postInvalidateDelayed(40L)
+    }
+
+    private fun drawScene(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
-        val cs = if (colors.size >= 3) colors else listOf(Color.DKGRAY, Color.GRAY, Color.DKGRAY)
+        val t = SystemClock.uptimeMillis() / 1000f
+        val base = colors.firstOrNull() ?: Color.DKGRAY
         // base color from dominant color
-        canvas.drawColor(cs[0])
-        // blurred copy of artwork
+        canvas.drawColor(base)
+        // blurred copy of artwork, bergerak pelan (pan + napas)
         val b = blurred
         if (b != null && !b.isRecycled) {
+            val scale = 1.24f + 0.06f * sin(t * 0.10f)
+            val bw = w * scale
+            val bh = h * scale
+            val cx = w * 0.5f + sin(t * 0.06f) * w * 0.09f
+            val cy = h * 0.5f + sin(t * 0.045f + 1.1f) * h * 0.07f
             val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-            paint.alpha = 180
-            canvas.drawBitmap(b, null, RectF(0f, 0f, w, h), paint)
+            paint.alpha = 168
+            canvas.drawBitmap(b, null, RectF(cx - bw / 2f, cy - bh / 2f, cx + bw / 2f, cy + bh / 2f), paint)
         }
-        // two soft radial glows from other dominant colors
+        // highlight dulu supaya warna yang menonjol terlihat
         val glow = Paint(Paint.ANTI_ALIAS_FLAG)
-        val r1 = min(w, h) * 0.55f
-        glow.shader = RadialGradient(w * 0.25f, h * 0.3f, r1,
-            intArrayOf(cs.getOrElse(1) { cs[0] }, Color.TRANSPARENT), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
-        glow.alpha = 120
-        canvas.drawCircle(w * 0.25f, h * 0.3f, r1, glow)
-        val r2 = min(w, h) * 0.5f
-        glow.shader = RadialGradient(w * 0.75f, h * 0.7f, r2,
-            intArrayOf(cs.getOrElse(2) { cs[0] }, Color.TRANSPARENT), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
-        glow.alpha = 100
-        canvas.drawCircle(w * 0.75f, h * 0.7f, r2, glow)
+        for ((i, c) in accents.take(2).withIndex()) {
+            val r = min(w, h) * (0.62f - 0.08f * i)
+            val gx = w * (0.22f + 0.56f * i) + sin(t * 0.05f + i) * w * 0.06f
+            val gy = h * (0.30f + 0.40f * i) + sin(t * 0.04f + 2f * i) * h * 0.05f
+            glow.shader = RadialGradient(gx, gy, r,
+                intArrayOf(c, Color.TRANSPARENT), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
+            glow.alpha = 170
+            canvas.drawCircle(gx, gy, r, glow)
+        }
+        // glow dari warna dominan lain
+        val doms = colors.drop(1).take(3)
+        for ((i, c) in doms.withIndex()) {
+            val r = min(w, h) * 0.55f
+            val gx = w * (0.75f - 0.28f * i) + sin(t * 0.04f + i * 1.7f) * w * 0.05f
+            val gy = h * (0.70f - 0.25f * i) + sin(t * 0.05f + i) * h * 0.04f
+            glow.shader = RadialGradient(gx, gy, r,
+                intArrayOf(c, Color.TRANSPARENT), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
+            glow.alpha = 130
+            canvas.drawCircle(gx, gy, r, glow)
+        }
         // top scrim
         val topScrim = Paint()
         topScrim.shader = LinearGradient(0f, 0f, 0f, h * 0.3f,
-            Color.argb(160, 0, 0, 0), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            Color.argb(150, 0, 0, 0), Color.TRANSPARENT, Shader.TileMode.CLAMP)
         canvas.drawRect(0f, 0f, w, h * 0.3f, topScrim)
         // bottom scrim
         val botScrim = Paint()
         botScrim.shader = LinearGradient(0f, h * 0.7f, 0f, h,
-            Color.TRANSPARENT, Color.argb(180, 0, 0, 0), Shader.TileMode.CLAMP)
+            Color.TRANSPARENT, Color.argb(175, 0, 0, 0), Shader.TileMode.CLAMP)
         canvas.drawRect(0f, h * 0.7f, w, h, botScrim)
     }
 
