@@ -239,6 +239,9 @@ class MainHook : IXposedHookLoadPackage {
     private var albumOriginalCover: WeakReference<ImageView>? = null
     private var albumOriginalAlpha = 1f
     private var albumBgColorKey: String = ""
+    private var albumCoverAnim: ValueAnimator? = null
+    private var albumClockView: WeakReference<View>? = null
+    private var albumClockElevation = -1f
     private val albumTransparentViews = WeakHashMap<View, Drawable?>()
 
     // mode media saja (keadaan 2B)
@@ -3015,26 +3018,35 @@ class MainHook : IXposedHookLoadPackage {
         // background: menutupi wallpaper total, dipasang tepat di bawah jam supaya jam tetap di atasnya
         bg.layoutParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        var bgIdx = 0
-        if (sameHost) {
-            val cIdx = host.indexOfChild(clock)
+        // pindahkan background hanya kalau belum ada, atau kalau dia berada di atas jam
+        val curIdx = if (bg.parent === host) host.indexOfChild(bg) else -1
+        val clockIdx = if (sameHost) host.indexOfChild(clock) else -1
+        val needsMove = bg.parent !== host || (clockIdx >= 0 && curIdx > clockIdx)
+        if (needsMove) {
+            (bg.parent as? ViewGroup)?.removeView(bg)
+            val cIdx = if (sameHost) host.indexOfChild(clock) else -1
             val dv = dimView
             val dIdx = if (dv != null && dv.parent === host) host.indexOfChild(dv) else -1
-            bgIdx = when {
-                dIdx >= 0 && dIdx < cIdx -> dIdx
+            val target = when {
+                dIdx >= 0 && (cIdx < 0 || dIdx < cIdx) -> dIdx
                 cIdx >= 0 -> cIdx
                 else -> 0
             }
-        }
-        val curIdx = if (bg.parent === host) host.indexOfChild(bg) else -1
-        if (curIdx != bgIdx) {
-            (bg.parent as? ViewGroup)?.removeView(bg)
-            val idx = if (curIdx in 0 until bgIdx) bgIdx - 1 else bgIdx
             try {
-                host.addView(bg, idx.coerceIn(0, host.childCount))
+                host.addView(bg, target.coerceIn(0, host.childCount))
             } catch (_: Throwable) {
                 try { host.addView(bg, 0) } catch (_: Throwable) { }
             }
+        }
+        // jaminan tambahan: jam selalu digambar setelah background (elevation lebih tinggi)
+        if (clock != null) {
+            try {
+                if (albumClockView?.get() !== clock) {
+                    albumClockView = WeakReference(clock)
+                    albumClockElevation = clock.elevation
+                }
+                if (clock.elevation < 12f) clock.elevation = 12f
+            } catch (_: Throwable) { }
         }
 
         val cover = albumCoverView ?: ImageView(host.context).also {
@@ -3144,32 +3156,85 @@ class MainHook : IXposedHookLoadPackage {
         try { (cover?.parent as? ViewGroup)?.removeView(cover) } catch (_: Throwable) { }
         albumBgView = null
         albumCoverView = null
+        try {
+            albumClockView?.get()?.let { if (albumClockElevation >= 0f) it.elevation = albumClockElevation }
+        } catch (_: Throwable) { }
+        albumClockView = null
+        albumClockElevation = -1f
     }
 
+    // cover kecil di media player mengecil dan memudar keluar
     private fun hideOriginalCover() {
         val row = mediaRowRef?.get() ?: return
-        val iv = bestArtView(row)
-        if (iv != null) {
-            if (albumOriginalCover?.get() !== iv) {
-                albumOriginalCover = WeakReference(iv)
-                albumOriginalAlpha = iv.alpha
-            }
-            iv.alpha = 0f
-            if (iv.visibility != View.VISIBLE) iv.visibility = View.VISIBLE
-            iv.isClickable = true
+        val iv = bestArtView(row) ?: return
+        if (albumOriginalCover?.get() !== iv) {
+            albumOriginalCover = WeakReference(iv)
+            albumOriginalAlpha = if (iv.alpha <= 0.01f) 1f else iv.alpha
         }
+        if (iv.visibility != View.VISIBLE) iv.visibility = View.VISIBLE
+        iv.isClickable = true
+        albumCoverAnim?.cancel()
+        val fromAlpha = iv.alpha
+        val fromScale = if (iv.scaleX <= 0.01f) 1f else iv.scaleX
+        val an = ValueAnimator.ofFloat(0f, 1f)
+        an.duration = (240f * Config.animScale).toLong().coerceIn(170L, 300L)
+        an.interpolator = DecelerateInterpolator()
+        an.addUpdateListener {
+            val t = it.animatedValue as Float
+            iv.alpha = fromAlpha * (1f - t)
+            val s = fromScale + (0.6f - fromScale) * t
+            iv.scaleX = s
+            iv.scaleY = s
+        }
+        an.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                iv.alpha = 0f
+            }
+        })
+        albumCoverAnim = an
+        an.start()
     }
 
+    // cover kecil muncul lagi dengan membesar dan memudar masuk
     private fun restoreAlbumCover() {
         val row = mediaRowRef?.get()
         val candidates = mutableListOf<ImageView>()
         albumOriginalCover?.get()?.let { candidates.add(it) }
         row?.let { bestArtView(it) }?.let { if (it !in candidates) candidates.add(it) }
-        for (iv in candidates) {
-            iv.alpha = if (albumOriginalAlpha <= 0f) 1f else albumOriginalAlpha
-            if (iv.visibility != View.VISIBLE) iv.visibility = View.VISIBLE
-        }
         albumOriginalCover = null
+        if (candidates.isEmpty()) return
+        albumCoverAnim?.cancel()
+        val target = if (albumOriginalAlpha <= 0f) 1f else albumOriginalAlpha
+        for (iv in candidates) {
+            if (iv.visibility != View.VISIBLE) iv.visibility = View.VISIBLE
+            if (iv.alpha >= target - 0.01f && iv.scaleX >= 0.99f) {
+                iv.alpha = target
+                iv.scaleX = 1f
+                iv.scaleY = 1f
+                continue
+            }
+            val fromAlpha = iv.alpha.coerceIn(0f, 1f)
+            val fromScale = if (iv.scaleX <= 0.01f) 0.6f else iv.scaleX
+            val an = ValueAnimator.ofFloat(0f, 1f)
+            an.duration = (300f * Config.animScale).toLong().coerceIn(220L, 380L)
+            an.interpolator = OvershootInterpolator(0.9f)
+            an.addUpdateListener {
+                val t = it.animatedValue as Float
+                iv.alpha = (fromAlpha + (target - fromAlpha) * t).coerceIn(0f, 1f)
+                val s = fromScale + (1f - fromScale) * t
+                iv.scaleX = s
+                iv.scaleY = s
+            }
+            an.addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    iv.alpha = target
+                    iv.scaleX = 1f
+                    iv.scaleY = 1f
+                }
+            })
+            albumCoverAnim = an
+            an.start()
+        }
     }
 
     private fun pointInView(v: View, rawX: Float, rawY: Float): Boolean {
