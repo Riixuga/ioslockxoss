@@ -4205,7 +4205,7 @@ class MainHook : IXposedHookLoadPackage {
     private fun findClockView(root: ViewGroup): View? {
         val found = ArrayList<View>()
         findViews(root, 0, found) { v ->
-            v.javaClass.name.contains("Clock") && v.isShown && v.height > 0
+            v.javaClass.name.contains("Clock") && !v.javaClass.name.contains("KeyguardClockView") && v.isShown && v.height > 0
         }
         val c = found.firstOrNull()
         if (c != null) once("clockFound") {
