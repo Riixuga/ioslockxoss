@@ -4259,6 +4259,19 @@ class MainHook : IXposedHookLoadPackage {
         val qd = ((q - 0.1f) / 0.9f).coerceIn(0f, 1f)
         val amt = if (dimBroken || labelsBlocked(root) || !Config.dimOn) 0f
         else (qd * Config.dimAlpha).coerceIn(0f, 0.85f)
+        // latar album punya dim sendiri, supaya tetap terlihat saat mode album
+        (albumBgView as? AlbumWallpaperBgView)?.setDim(amt)
+        albumDimView?.let { d ->
+            try {
+                if (amt < 0.005f) {
+                    d.alpha = 0f
+                    if (d.visibility != View.INVISIBLE) d.visibility = View.INVISIBLE
+                } else {
+                    if (d.visibility != View.VISIBLE) d.visibility = View.VISIBLE
+                    d.alpha = amt
+                }
+            } catch (_: Throwable) { }
+        }
         if (amt < 0.005f) {
             hideDim()
             return
@@ -4273,18 +4286,6 @@ class MainHook : IXposedHookLoadPackage {
         }
         if (v.visibility != View.VISIBLE) v.visibility = View.VISIBLE
         v.alpha = amt
-        // dim khusus latar album ikut naik-turun bersama scroll notifikasi
-        albumDimView?.let { d ->
-            try {
-                if (amt < 0.005f) {
-                    d.alpha = 0f
-                    if (d.visibility != View.INVISIBLE) d.visibility = View.INVISIBLE
-                } else {
-                    if (d.visibility != View.VISIBLE) d.visibility = View.VISIBLE
-                    d.alpha = amt
-                }
-            } catch (_: Throwable) { }
-        }
     }
 
     private fun hideDim() {

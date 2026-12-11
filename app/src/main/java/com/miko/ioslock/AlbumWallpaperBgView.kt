@@ -24,10 +24,12 @@ class AlbumWallpaperBgView(context: Context) : View(context) {
     private var cover: Bitmap? = null
     private var coverSource: Bitmap? = null
     private var base = Color.DKGRAY
+    private var dimAmount = 0f
 
     // objek gambar dipakai ulang supaya tidak membuat sampah tiap frame
     private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val scrimPaint = Paint()
+    private val dimPaint = Paint()
     private val dst = RectF()
     private var scrimHeight = -1
 
@@ -49,6 +51,14 @@ class AlbumWallpaperBgView(context: Context) : View(context) {
     fun setBaseColor(color: Int) {
         if (color == base) return
         base = color
+        invalidate()
+    }
+
+    // gelap tambahan saat scroll notifikasi, digambar di atas latar album
+    fun setDim(v: Float) {
+        val nv = v.coerceIn(0f, 1f)
+        if (nv == dimAmount) return
+        dimAmount = nv
         invalidate()
     }
 
@@ -94,6 +104,12 @@ class AlbumWallpaperBgView(context: Context) : View(context) {
                 )
             }
             canvas.drawRect(0f, 0f, w, h, scrimPaint)
+            // dim tambahan (scroll notifikasi)
+            if (dimAmount > 0.001f) {
+                dimPaint.color = Color.BLACK
+                dimPaint.alpha = (dimAmount * 255f).toInt().coerceIn(0, 255)
+                canvas.drawRect(0f, 0f, w, h, dimPaint)
+            }
         } catch (_: Throwable) {
             // satu frame gagal tidak boleh membuat SystemUI berhenti
         }
