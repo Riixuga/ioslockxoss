@@ -234,6 +234,7 @@ class MainHook : IXposedHookLoadPackage {
     private var albumWallpaperAnim: ValueAnimator? = null
     private var panelRef: WeakReference<Any>? = null
     private var albumBgView: View? = null
+    private var albumDimView: View? = null
     private var albumCoverView: ImageView? = null
     private var albumOriginalCover: WeakReference<ImageView>? = null
     private var albumOriginalAlpha = 1f
@@ -3136,6 +3137,25 @@ class MainHook : IXposedHookLoadPackage {
             (wrap.parent as? ViewGroup)?.removeView(wrap)
             try { host.addView(wrap) } catch (_: Throwable) { }
         }
+        // dim khusus latar album: muncul saat scroll notifikasi, di atas cover
+        val ad = albumDimView ?: View(host.context).also {
+            it.setBackgroundColor(Color.BLACK)
+            it.alpha = 0f
+            it.visibility = View.INVISIBLE
+            it.isClickable = false
+            it.isFocusable = false
+            try { it.elevation = 25f } catch (_: Throwable) { }
+            albumDimView = it
+        }
+        if (ad.parent !== host) {
+            (ad.parent as? ViewGroup)?.removeView(ad)
+            try { host.addView(ad, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) } catch (_: Throwable) { }
+        }
+        if (host.indexOfChild(ad) != host.childCount - 1) {
+            (ad.parent as? ViewGroup)?.removeView(ad)
+            try { host.addView(ad) } catch (_: Throwable) { }
+        }
         return host
     }
 
@@ -3258,6 +3278,10 @@ class MainHook : IXposedHookLoadPackage {
         albumPrepDone = false
         albumSyncPending = false
         try { dimView?.elevation = 0f } catch (_: Throwable) { }
+        try {
+            (albumDimView?.parent as? ViewGroup)?.removeView(albumDimView)
+        } catch (_: Throwable) { }
+        albumDimView = null
         try {
             albumClockView?.get()?.let { if (albumClockElevation >= 0f) it.elevation = albumClockElevation }
         } catch (_: Throwable) { }
@@ -4249,6 +4273,18 @@ class MainHook : IXposedHookLoadPackage {
         }
         if (v.visibility != View.VISIBLE) v.visibility = View.VISIBLE
         v.alpha = amt
+        // dim khusus latar album ikut naik-turun bersama scroll notifikasi
+        albumDimView?.let { d ->
+            try {
+                if (amt < 0.005f) {
+                    d.alpha = 0f
+                    if (d.visibility != View.INVISIBLE) d.visibility = View.INVISIBLE
+                } else {
+                    if (d.visibility != View.VISIBLE) d.visibility = View.VISIBLE
+                    d.alpha = amt
+                }
+            } catch (_: Throwable) { }
+        }
     }
 
     private fun hideDim() {
